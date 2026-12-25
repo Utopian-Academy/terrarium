@@ -356,6 +356,9 @@ struct World {
   Weather weather;
   Clouds clouds;
   float cloudOpacity = 1.0f;
+  // Climate offsets follow a biome morph without relocating the cloud texture.
+  float cloudClimateMean = 95.f, cloudFromMean = 95.f;
+  float cloudFromOpacity = 1.f, cloudBias = 0.f, cloudFromBias = 0.f;
   Biome biome = MEADOW;
   Biome targetBiome = MEADOW;
   float biomeFade = 0.0f;
@@ -749,6 +752,8 @@ const char* biomeName(Biome b);
 BiomeWeights weightsFor(Biome b);
 BiomeWeights lerpBiomeWeights(const BiomeWeights& a, const BiomeWeights& b, float t);
 void initClouds(Clouds& c, Rng& r, Biome b);
+void startBiomeMorph(World& world);
+void advanceBiomeMorph(World& world);
 float clamp01(float v);
 char waterFlowGlyph(const World& w, int x, int y, int tick);
 bool isWaterVisualGlyph(unsigned char c);

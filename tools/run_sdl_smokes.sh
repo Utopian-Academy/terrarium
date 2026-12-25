@@ -25,3 +25,7 @@ for biome in meadow sky ocean; do
     [[ "$target" != terrarium ]] || grep -q '^terrarium-patch 1$' "$work/$biome.txt"
   done
 done
+# Drive the actual desktop keyboard path, including paused B and single-step.
+echo "=== desktop B-key pause/transition/step ==="
+timeout --preserve-status 15s env LD_PRELOAD="$work/hook.so" TERRARIUM_SDL_BIOME_TEST=1 "$build/terrarium" --biome meadow --windowed --kiosk --patch "$work/biome.txt" --tps 30 2>&1 | tee "$work/biome.log"
+grep -q 'SDL_BIOME paused=1 wetland=1 stable=1 stepped=1 resumed=1' "$work/biome.log"
