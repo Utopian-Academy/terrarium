@@ -164,8 +164,14 @@ uint32_t calibrationPixel(int x, int y, int cropX, int cropY, int n) {
   return 0xFF000000u;
 }
 
+// Monotonic double-precision render clock, immune to SDL 32-bit millisecond wrap.
+double visualSeconds(){
+  static const Uint64 start=SDL_GetPerformanceCounter();
+  return double(SDL_GetPerformanceCounter()-start)/double(SDL_GetPerformanceFrequency());
+}
+
 // Cell colors live in terrarium_pixelview.hpp (shared with the plugin UI).
-uint32_t cellColor(const World& w, int x, int y, int tick, float animT) {
+uint32_t cellColor(const World& w, int x, int y, int tick, double animT) {
   PixelviewRGB c = pixelviewCellColor(w, x, y, tick, animT);
   return 0xFF000000u | ((uint32_t)c.r << 16) | ((uint32_t)c.g << 8) |
          (uint32_t)c.b;  // SDL ARGB8888
@@ -236,7 +242,7 @@ int main(int argc, char** argv) {
   World nextWorld;
   int nextTick = 0;
   bool panning = false;
-  float panStart = 0.f;
+  double panStart = 0.0;
   Uint32 lastDriftMs = SDL_GetTicks();
   const float kPanSec = 28.f;
 
@@ -349,7 +355,7 @@ int main(int argc, char** argv) {
       seedWorld(nextWorld, rng, stops[pick].b);
       nextTick = 0;
       panning = true;
-      panStart = (float)now * 0.001f;
+      panStart = visualSeconds();
     }
 
     // Water motion and fireflies run on wall-clock time: repaint ~12fps
@@ -386,7 +392,7 @@ int main(int argc, char** argv) {
       void* pixels = nullptr;
       int pitch = 0;
       if (SDL_LockTexture(frame, nullptr, &pixels, &pitch) == 0) {
-        float animT = (float)SDL_GetTicks() * 0.001f;
+        double animT = visualSeconds();
         // The camera is ALWAYS 1:1. There used to be a gentle push-in across
         // the crossing — a nice idea on a screen, a bad one here. A 1.10x
         // zoom on a 140-cell panel lands every cell between two LEDs, so all

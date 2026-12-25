@@ -1482,6 +1482,8 @@ w.biome = biome;
   w.springs.clear();
 
   w.wind = Wind{0,0,0};
+  w.visualMotion=VisualMotion{};
+  w.glyphDriftX=w.glyphDriftY=0;
   w.weather = Weather{};
   w.clouds = Clouds{};
   initClouds(w.clouds, r, biome);
@@ -3158,6 +3160,8 @@ void step(World& w, Rng& r, std::string& banner, int tick) {
   evolveClouds(w.clouds, r, w.wind, w.weather, tick);
   updateWeather(w, r, tick);
   updateWind(w, r, tick);
+  w.glyphDriftX+=w.wind.dx;
+  w.glyphDriftY+=w.wind.dy;
 
   if (w.weather.state == STORM && r.oneIn(35)) lightning(w, r, banner);
   maybeChaos(w, r, banner, s);

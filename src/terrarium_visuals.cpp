@@ -60,8 +60,8 @@ bool tryRenderShallowWaterDecoration(const World& world, int x, int y, int tick,
     return false;
   }
 
-  int driftX = (tick / 18) * world.wind.dx;
-  int driftY = (tick / 18) * world.wind.dy;
+  int64_t driftX = world.glyphDriftX / 18;
+  int64_t driftY = world.glyphDriftY / 18;
   int wave = (tick / 9) & 3;
   uint32_t hash =
       hash3((uint32_t)(x + driftX + wave), (uint32_t)(y + driftY - wave), 555u);
@@ -146,28 +146,7 @@ char renderCharAtBase(const World& world, int x, int y, int tick) {
 }
 
 uint8_t sampleCloud(const Clouds& clouds, int x, int y) {
-  float fx = ((float)x / (float)W) * (float)CW + clouds.offX;
-  float fy = ((float)y / (float)H) * (float)CH + clouds.offY;
-  int x0 = (int)floorf(fx) % CW;
-  int y0 = (int)floorf(fy) % CH;
-  if (x0 < 0) x0 += CW;
-  if (y0 < 0) y0 += CH;
-
-  int x1 = (x0 + 1) % CW;
-  int y1 = (y0 + 1) % CH;
-  float tx = fx - floorf(fx);
-  float ty = fy - floorf(fy);
-
-  int a = clouds.field[y0 * CW + x0];
-  int b = clouds.field[y0 * CW + x1];
-  int d = clouds.field[y1 * CW + x0];
-  int e = clouds.field[y1 * CW + x1];
-
-  float top = a + (b - a) * tx;
-  float bottom = d + (e - d) * tx;
-  float value = top + (bottom - top) * ty;
-  value = std::clamp(value, 0.0f, 255.0f);
-  return (uint8_t)(value + 0.5f);
+  return sampleCloudCell(clouds,x,y);
 }
 
 RGB pickPaletteColor(uint32_t hash, std::initializer_list<RGB> palette) {
