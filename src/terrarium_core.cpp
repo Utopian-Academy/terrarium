@@ -1,4 +1,5 @@
 #include "terrarium_core.hpp"
+#include "terrarium_watershed.hpp"
 
 #include <ctime>
 
@@ -1460,6 +1461,109 @@ static void seedCity(World& w, Rng& r) {
   w.ventX = -1; w.ventY = -1; w.eruptEnd = 0;
 }
 
+// Seed a watershed once, before vegetation. Preserve the existing water
+// homeostat, groundwater and sinks during the simulation, rather than
+// recomputing routing every tick. Island shaping runs later and overwrites
+// height/coastline, so it deliberately stays on the original generator.
+static bool canSeedWatersheds(const World& w) {
+  return w.watersheds && !w.island && w.biome != CITY &&
+         w.biome != OCEAN && w.biome != SKY;
+}
+
+static void seedWatershedRivers(World& w) {
+  using namespace terrarium::watershed;
+  const int n=W*H;
+  std::vector<uint8_t> height; height.reserve(n);
+  for (const auto& row:w.height) height.insert(height.end(), row.begin(), row.end());
+  const uint32_t salt=hash3(w.worldSeed,0x57a873d1u,0xbd792a11u);
+  Drainage g=solve(height,W,H,salt);
+  // Drier biomes have fewer perennial headwaters; lush ones have more.
+  int scale=220;
+  if (w.biome==DESERT) scale=65;
+  else if (w.biome==ALIEN) scale=150;
+  else if (w.biome==ALPINE || w.biome==TROPICAL) scale=280;
+  const int footprintDivisor=w.biome==DESERT?150:(w.biome==ALIEN?75:42);
+  uint32_t threshold=channelThreshold(g,uint32_t(std::max(12,n/scale)),size_t(n/footprintDivisor));
+  std::vector<uint8_t> channel(n,0), hasTributary(n,0);
+  std::vector<int> distance(n,0);
+  for (int i:g.order) {
+    int p=g.parent[i];
+    if (p>=0) distance[i]=distance[p]+1;
+    if (g.area[i]<threshold) continue;
+    channel[i]=1;
+    if (p>=0) hasTributary[p]=1;
+    int x=i%W, y=i/W;
+    // Do not dredge the pre-existing tropical open water or pond bottoms.
+    if (w.water[y][x]>=5) continue;
+    int cut=std::min(7,3+int(g.area[i]/threshold));
+    w.height[y][x]=uint8_t(std::max(0,int(w.height[y][x])-cut));
+    int depth=std::min(7,2+int(g.spill[i]-height[i])/10);
+    w.water[y][x]=uint8_t(std::max(int(w.water[y][x]),depth));
+    w.terrain[y][x]='.';
+  }
+
+  // Modest connected spill basins along the drainage network seed lakes,
+  // not arbitrary circular puddles. Never flood the entire map: skip a
+  // basin if it doesn't fit the remaining footprint; retain existing ponds.
+  std::vector<uint8_t> seen(n,0);
+  size_t lakeBudget=size_t(n/(w.biome==DESERT?220:65));
+  constexpr int DX[4]={1,0,-1,0}, DY[4]={0,1,0,-1};
+  for (int root=0; root<n && lakeBudget>0; ++root) {
+    if (seen[root] || int(g.spill[root])-height[root]<14) continue;
+    std::vector<int> basin{root}; seen[root]=1;
+    bool reachesChannel=false;
+    for (size_t k=0;k<basin.size();++k) {
+      int i=basin[k], x=i%W, y=i/W;
+      reachesChannel|=channel[i]!=0;
+      for(int d=0;d<4;++d) {
+        int nx=x+DX[d],ny=y+DY[d];
+        if (!inBounds(nx,ny)) continue;
+        int j=ny*W+nx;
+        if (seen[j] || g.spill[j]!=g.spill[root] || int(g.spill[j])-height[j]<14) continue;
+        seen[j]=1; basin.push_back(j);
+      }
+    }
+    if (!reachesChannel || basin.size()>lakeBudget) continue;
+    lakeBudget-=basin.size();
+    for(int i:basin) {
+      int x=i%W, y=i/W;
+      if(w.water[y][x]>=5) continue;
+      int depth=std::clamp((int(g.spill[i])-height[i]+9)/10,2,7);
+      w.water[y][x]=uint8_t(std::max(int(w.water[y][x]),depth));
+      w.terrain[y][x]='.';
+    }
+  }
+
+  // Feed upstream branches through the original, throttled persistent
+  // spring mechanism. Favor long headwaters across different parts of the
+  // map, not many adjacent springs on one twig of a tree.
+  std::vector<int> heads;
+  for(int i:g.order) {
+    int x=i%W,y=i/W;
+    if(channel[i] && !hasTributary[i] && distance[i]>=5 &&
+       x>=2 && x<W-2 && y>=2 && y<H-2 && w.water[y][x]<5) heads.push_back(i);
+  }
+  std::sort(heads.begin(), heads.end(), [&](int a,int b) {
+    return distance[a]==distance[b] ? a<b : distance[a]>distance[b];
+  });
+  const int budget=w.biome==DESERT?2:6;
+  int added=0;
+  const int spacing=std::max(4,std::min(W,H)/9);
+  for(int i:heads) {
+    if(added>=budget) break;
+    int x=i%W,y=i/W;
+    bool near=false;
+    for(const auto& p:w.springs) {
+      int dx=p.first-x,dy=p.second-y;
+      if(dx*dx+dy*dy<spacing*spacing) { near=true; break; }
+    }
+    if(near) continue;
+    w.springs.emplace_back(x,y);
+    w.water[y][x]=std::max<uint8_t>(w.water[y][x],3);
+    ++added;
+  }
+}
+
 void seedWorld(World& w, Rng& r, Biome biome) {
   
   w.worldSeed = r.u32();
@@ -1653,7 +1757,9 @@ w.biome = biome;
   // opposite one, with a monotonic downhill height ramp so gravity carries
   // the flow ACROSS the world — in from offscreen at the headwater (a
   // persistent edge spring), out to offscreen at the mouth (edge drain).
-  {
+  if (canSeedWatersheds(w)) {
+    seedWatershedRivers(w);
+  } else {
     int riverCount = 0;
     switch (biome) {
       case MEADOW: case ALPINE: case TROPICAL: riverCount = 1 + (r.oneIn(2) ? 1 : 0); break;

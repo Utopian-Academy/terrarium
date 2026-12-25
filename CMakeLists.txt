@@ -110,6 +110,19 @@ target_compile_definitions(terrarium-modcheck PRIVATE
   TERRA_W=${TERRA_CONTACT_SIZE} TERRA_H=${TERRA_CONTACT_SIZE} SDL_MAIN_HANDLED)
 target_include_directories(terrarium-modcheck PRIVATE src)
 
+# SDL-free drainage and seeded world regression.
+add_executable(terrarium-watershed-check
+  tools/terrarium_watershed_check.cpp
+  src/terrarium_core.cpp
+)
+target_compile_definitions(terrarium-watershed-check PRIVATE
+  TERRA_W=${TERRA_CONTACT_SIZE} TERRA_H=${TERRA_CONTACT_SIZE} SDL_MAIN_HANDLED)
+target_include_directories(terrarium-watershed-check PRIVATE src)
+include(CTest)
+if(BUILD_TESTING)
+  add_test(NAME terrarium-watershed-check COMMAND terrarium-watershed-check)
+endif()
+
 if(TERRARIUM_USE_FLUIDSYNTH)
   pkg_check_modules(FLUIDSYNTH REQUIRED fluidsynth)
   target_compile_definitions(terrarium PRIVATE USE_FLUIDSYNTH)

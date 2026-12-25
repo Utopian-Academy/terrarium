@@ -880,6 +880,7 @@ int main(int argc, char** argv) {
   bool greyProbe = false;
   float animT = 12.0f;
   bool island = false;
+  bool watersheds = false;
 
   auto need = [&](int& i) -> std::string {
     return (i + 1 < argc) ? std::string(argv[++i]) : std::string();
@@ -895,6 +896,7 @@ int main(int argc, char** argv) {
     else if (a == "--biomes") biomesArg = need(i);
     else if (a == "--seasons") seasonsArg = need(i);
     else if (a == "--island") island = true;
+    else if (a == "--watersheds") watersheds = true;
     else if (a == "--dark") darkProbe = std::atoi(need(i).c_str());
     else if (a == "--grey") { greyProbe = true; darkProbe = 255; }
     else if (a == "--selftest")
@@ -960,6 +962,7 @@ int main(int argc, char** argv) {
       Rng rng(1234u + (uint32_t)biomes[bi] * 77u);
       World world;
       world.island = island;
+      world.watersheds = watersheds;
       seedWorld(world, rng, (Biome)biomes[bi]);
 
       int tick = (forceTick >= 0) ? forceTick : tickInSeason(seasons[si], 0.55f);
