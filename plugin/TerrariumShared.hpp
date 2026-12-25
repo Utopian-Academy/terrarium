@@ -1,28 +1,46 @@
-// Bridge between the plugin DSP (which owns and steps the World) and the
-// plugin UI (which draws it). The DSP renders a 1px-per-cell RGBA frame
-// after each sim tick — only while a UI is open — and the UI uploads it.
-//
-// This is a process-global, consistent with the engine's existing
-// one-instance-per-process constraint (mod matrix / voices are globals too).
-// It works in the single-binary formats (VST3, CLAP); LV2 splits DSP and UI
-// into separate modules, so the LV2 UI stays dark for now.
+// Bridge between plugin DSP (owns/steps World) and UI. Never wait for the
+// editor on the DSP side: when the editor is copying, skip a visual frame.
+// The engine remains process-global, one instance per host process.
+// CLAP/VST3 share this single module; LV2's separate UI is still unconnected.
 #pragma once
-
+#include "terrarium_core.hpp"
 #include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <vector>
+#include <algorithm>
 
 struct TerrariumViewBridge {
+  explicit TerrariumViewBridge(size_t cells):pixels(cells,0xFF000000u){}
   std::mutex mutex;
-  std::vector<uint32_t> pixels;  // RGBA8888, W*H, row-major, written post-tick
-  std::atomic<bool> dirty{false};
-  std::atomic<int> viewers{0};   // UIs currently open; 0 = skip rendering
+  // Allocate at module initialization, never inside DSP callback.
+  std::vector<uint32_t> pixels;
+  std::atomic<uint32_t> sequence{0};
+  std::atomic<int> viewers{0};
   std::atomic<int> tick{0};
   std::atomic<int> biome{0};
   std::atomic<int> weather{0};
-};
 
-// C++17 inline: one instance per linked module. DSP and UI share it in the
-// single-binary formats; LV2's separate UI module gets its own (unfed) copy.
-inline TerrariumViewBridge g_terrariumView;
+  template<class Draw>
+  bool tryPublish(Draw draw,int t,int b,int w){
+    std::unique_lock<std::mutex> lk(mutex,std::try_to_lock);
+    if(!lk.owns_lock())return false;
+    draw(pixels);
+    tick.store(t,std::memory_order_relaxed);
+    biome.store(b,std::memory_order_relaxed);
+    weather.store(w,std::memory_order_relaxed);
+    sequence.fetch_add(1,std::memory_order_release);
+    return true;
+  }
+  // Editor-only operation. Each viewer tracks its own generation: no
+  // destructive dirty flag, so two editor windows don't consume one frame.
+  bool copyIfNew(std::vector<uint32_t>& local,uint32_t& seen){
+    std::lock_guard<std::mutex> lk(mutex);
+    uint32_t current=sequence.load(std::memory_order_relaxed);
+    if(current==seen||local.size()!=pixels.size())return false;
+    std::copy(pixels.begin(),pixels.end(),local.begin());
+    seen=current;
+    return true;
+  }
+};
+inline TerrariumViewBridge g_terrariumView(size_t(W)*H);

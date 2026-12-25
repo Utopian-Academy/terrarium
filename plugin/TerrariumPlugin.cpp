@@ -76,6 +76,7 @@ public:
     hold_ = g_alea.holdChance;
 
     params_ = makeDefaultMidiParams();
+    sink_.queue.reserve(256);
     reseed();
   }
 
@@ -292,21 +293,15 @@ private:
     // Feed the UI (1px per cell, same renderer as terrarium-pico). Skipped
     // entirely while no editor is open; ~200x200 cheap cells when one is.
     if (g_terrariumView.viewers.load(std::memory_order_acquire) > 0) {
-      std::lock_guard<std::mutex> lk(g_terrariumView.mutex);
-      auto& px = g_terrariumView.pixels;
-      px.resize((size_t)W * H);
-      for (int y = 0; y < H; ++y) {
-        for (int x = 0; x < W; ++x) {
-          PixelviewRGB c = pixelviewCellColor(world_, x, y, tick_);
-          px[(size_t)y * W + x] = (uint32_t)c.r | ((uint32_t)c.g << 8) |
-                                  ((uint32_t)c.b << 16) | 0xFF000000u;
+      g_terrariumView.tryPublish([&](std::vector<uint32_t>& px){
+        for (int y = 0; y < H; ++y) {
+          for (int x = 0; x < W; ++x) {
+            PixelviewRGB c = pixelviewCellColor(world_, x, y, tick_);
+            px[(size_t)y * W + x] = (uint32_t)c.r | ((uint32_t)c.g << 8) |
+                                    ((uint32_t)c.b << 16) | 0xFF000000u;
+          }
         }
-      }
-      g_terrariumView.tick.store(tick_, std::memory_order_relaxed);
-      g_terrariumView.biome.store(biome_, std::memory_order_relaxed);
-      g_terrariumView.weather.store((int)world_.weather.state,
-                                    std::memory_order_relaxed);
-      g_terrariumView.dirty.store(true, std::memory_order_release);
+      },tick_,biome_,int(world_.weather.state));
     }
 
     for (const auto& msg : sink_.queue) {

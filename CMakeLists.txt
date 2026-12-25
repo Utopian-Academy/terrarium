@@ -110,6 +110,26 @@ target_compile_definitions(terrarium-modcheck PRIVATE
   TERRA_W=${TERRA_CONTACT_SIZE} TERRA_H=${TERRA_CONTACT_SIZE} SDL_MAIN_HANDLED)
 target_include_directories(terrarium-modcheck PRIVATE src)
 
+# Shared patch/music and plugin frame bridge regression (no SDL or DAW).
+find_package(Threads REQUIRED)
+add_executable(terrarium-patch-check
+  tools/terrarium_patch_check.cpp src/terrarium_core.cpp
+  src/terrarium_patch.cpp src/terrarium_audio.cpp)
+add_executable(terrarium-midi-schedule-check
+  tools/terrarium_midi_schedule_check.cpp src/terrarium_core.cpp src/terrarium_audio.cpp)
+add_executable(terrarium-view-bridge-check tools/terrarium_view_bridge_check.cpp)
+foreach(t terrarium-patch-check terrarium-midi-schedule-check terrarium-view-bridge-check)
+  target_compile_definitions(${t} PRIVATE TERRA_W=${TERRA_CONTACT_SIZE} TERRA_H=${TERRA_CONTACT_SIZE})
+  target_include_directories(${t} PRIVATE src plugin)
+endforeach()
+target_link_libraries(terrarium-view-bridge-check PRIVATE Threads::Threads)
+include(CTest)
+if(BUILD_TESTING)
+  add_test(NAME terrarium-patch-check COMMAND terrarium-patch-check)
+  add_test(NAME terrarium-midi-schedule-check COMMAND terrarium-midi-schedule-check)
+  add_test(NAME terrarium-view-bridge-check COMMAND terrarium-view-bridge-check)
+endif()
+
 if(TERRARIUM_USE_FLUIDSYNTH)
   pkg_check_modules(FLUIDSYNTH REQUIRED fluidsynth)
   target_compile_definitions(terrarium PRIVATE USE_FLUIDSYNTH)
