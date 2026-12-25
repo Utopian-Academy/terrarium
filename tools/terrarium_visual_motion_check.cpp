@@ -1,0 +1,84 @@
+// Native trajectory and full-frame regressions for wind and clock continuity.
+#include "terrarium_pixelview.hpp"
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+#include <cmath>
+#include <chrono>
+static void check(bool ok,const char* msg){if(!ok){std::fprintf(stderr,"FAIL %s\n",msg);std::exit(1);}}
+static float distance(const std::vector<float>& a,const std::vector<float>& b){
+  check(a.size()==b.size(),"equal frame sizes");double d=0;
+  for(size_t i=0;i<a.size();++i)d+=std::fabs(a[i]-b[i]);
+  return float(d/a.size());
+}
+static std::vector<float> swell(World& w,double t){
+  std::vector<float> result;
+  for(int y=0;y<H;y+=3)for(int x=0;x<W;x+=3)result.push_back(pixelviewSwell(w,x,y,t,nullptr));
+  return result;
+}
+static std::vector<float> frame(World& w,double t){
+  std::vector<float> result;result.reserve(size_t(W)*H*3);
+  for(int y=0;y<H;++y)for(int x=0;x<W;++x){
+    auto c=pixelviewCellColor(w,x,y,100,t);result.push_back(c.r/255.f);result.push_back(c.g/255.f);result.push_back(c.b/255.f);
+  }
+  return result;
+}
+int main(){
+  World w;Rng r(123);seedWorld(w,r,SKY);w.wind={1,0,4};
+  double t=1500.;
+  auto a=pixelviewSkyFieldAt(w,t).d[1];
+  auto s=swell(w,t);
+  auto oldFrame=frame(w,t);
+  auto before=w.visualMotion;
+  w.wind={-1,0,1};
+  t+=.01;
+  auto b=pixelviewSkyFieldAt(w,t).d[1];
+  float dc=distance(a,b),ds=distance(s,swell(w,t));
+  float df=distance(oldFrame,frame(w,t));
+  check(dc<.01f&&ds<.02f&&df<.025f,"10ms reversal cannot teleport cloud/wave or full frame");
+  check(w.visualMotion.heading!=before.heading&&std::abs(w.visualMotion.heading-before.heading)<.002f,"heading moves at bounded rate");
+  check(w.visualMotion.cloudDistance>before.cloudDistance,"clouds still travel");
+  auto stable=w.visualMotion;
+  frame(w,t);check(w.visualMotion.revision==stable.revision,"same frame does not integrate per cell");
+  w.wind={0,1,5};w.weather.rainStrength=1.f;
+  t+=.085;auto c=pixelviewSkyFieldAt(w,t).d[1];
+  check(distance(b,c)<.03f&&w.visualMotion.rain<.1f,"strength/rain/heading transition bounded");
+  // Independent worlds during a voyage; same seed and time must not share
+  // another world's cached directional cloud buffers.
+  World other;Rng r2(123);seedWorld(other,r2,SKY);other.wind={0,-1,5};
+  auto otherField=pixelviewSkyFieldAt(other,t).d[1];
+  check(distance(c,otherField)>.01f,"same-seed worlds retain distinct motion/cache");
+  auto restored=pixelviewSkyFieldAt(w,t).d[1];check(distance(c,restored)==0.f,"voyage A-B-A cache deterministic");
+  auto oldS=swell(w,t);
+  auto oldC=pixelviewSkyFieldAt(w,t).d[1];auto oldMotion=w.visualMotion;
+  // A decreasing timestamp models plugin tick wrap or render-clock reset.
+  check(distance(oldS,swell(w,2.0))==0.f,"wave phase survives clock wrap");
+  check(distance(oldC,pixelviewSkyFieldAt(w,2.0).d[1])==0.f,"cloud coordinates survive clock wrap");
+  check(w.visualMotion.cloudDistance==oldMotion.cloudDistance,"no backward travel");
+  check(w.visualMotion.seconds==oldMotion.seconds,"no phase jump");
+  auto afterWrap=pixelviewSkyFieldAt(w,2.085).d[1];check(distance(oldC,afterWrap)<.04f&&distance(oldC,afterWrap)>0.f,"movement resumes smoothly");
+  // An enormous wall-clock gap cannot produce a giant travel step.
+  auto start=w.visualMotion;visualMotionAt(w,1000000.);
+  check(w.visualMotion.seconds-start.seconds<=.250001,"large time gap bounded");
+  // Simulated desktop shallow decorations track integrated tick displacement.
+  World land;Rng rl(27);seedWorld(land,rl,MEADOW);land.wind={1,0,1};std::string banner;
+  for(int k=1;k<=18;++k)step(land,rl,banner,k);
+  check(land.glyphDriftX==18,"desktop shallow pattern tracks traveled distance");
+  land.wind={-1,0,1};step(land,rl,banner,19);
+  check(land.glyphDriftX==17,"desktop wind reversal backs up one tick, not whole elapsed time");
+  // Verify shared periodic cloud interpolation at wrap and within one cell.
+  Clouds grid;for(int y=0;y<CH;++y)for(int x=0;x<CW;++x)grid.field[y*CW+x]=uint8_t((x*31+y*17)%256);
+  grid.offX=float(CW)-.001f;auto p=sampleCloudCell(grid,0,0);
+  grid.offX=.001f;auto q=sampleCloudCell(grid,0,0);
+  check(std::abs(int(p)-int(q))<=1,"cloud seam interpolation continuous");
+  grid.offX=.99f;p=sampleCloudCell(grid,0,0);grid.offX=1.01f;q=sampleCloudCell(grid,0,0);
+  check(std::abs(int(p)-int(q))<=2,"fractional cloud sample does not jump at cell boundary");
+  // Actual open-water frame over a reverse-wind change.
+  World ocean;Rng ro(55);seedWorld(ocean,ro,OCEAN);ocean.wind={1,0,5};
+  auto of=frame(ocean,1500.);ocean.wind={-1,0,1};float od=distance(of,frame(ocean,1500.01));
+  check(od<.025f,"open-water color frame survives reversal");
+  using Clock=std::chrono::steady_clock;auto begin=Clock::now();
+  for(int k=0;k<8;++k)frame(w,1000000.+.085*(k+1));
+  double ms=std::chrono::duration<double,std::milli>(Clock::now()-begin).count()/8.;
+  std::printf("PASS %dx%d: reversal cloud %.5f swell %.5f sky frame %.5f ocean frame %.5f; wrap, voyage, bilinear seam. Headless sky %.2f ms/frame\n",W,H,dc,ds,df,od,ms);
+}

@@ -110,6 +110,17 @@ target_compile_definitions(terrarium-modcheck PRIVATE
   TERRA_W=${TERRA_CONTACT_SIZE} TERRA_H=${TERRA_CONTACT_SIZE} SDL_MAIN_HANDLED)
 target_include_directories(terrarium-modcheck PRIVATE src)
 
+# Native wind reversal/clock wrap and full-frame continuity regression.
+add_executable(terrarium-visual-motion-check
+  tools/terrarium_visual_motion_check.cpp src/terrarium_core.cpp)
+target_compile_definitions(terrarium-visual-motion-check PRIVATE
+  TERRA_W=${TERRA_CONTACT_SIZE} TERRA_H=${TERRA_CONTACT_SIZE})
+target_include_directories(terrarium-visual-motion-check PRIVATE src)
+include(CTest)
+if(BUILD_TESTING)
+  add_test(NAME terrarium-visual-motion-check COMMAND terrarium-visual-motion-check)
+endif()
+
 if(TERRARIUM_USE_FLUIDSYNTH)
   pkg_check_modules(FLUIDSYNTH REQUIRED fluidsynth)
   target_compile_definitions(terrarium PRIVATE USE_FLUIDSYNTH)

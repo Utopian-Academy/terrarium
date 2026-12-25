@@ -1,5 +1,11 @@
 # Terrarium changes
 
+## Unreleased — continuous waves and cloud motion
+
+Fixed the abrupt global wave/cloud position jump on wind reversals, with
+per-world motion integration and a continuous shared cloud seam. See
+[reproduction, measured results and acceptance](docs/VISUAL_CONTINUITY.md).
+
 ## 2026-08-05 — a kinder palette, a sky to fly through, and softer crossings
 
 ### The rivers were running whitewater (bug)
