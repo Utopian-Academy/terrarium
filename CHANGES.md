@@ -1,5 +1,11 @@
 # Terrarium changes
 
+## Unreleased — seamless biome cloud morphs
+
+The B key preserves advective cloud coordinates and texture, retargets opacity
+and density smoothly in simulation time, and no longer modifies the RNG on keypress.
+See [reproduction, bounds and entrypoint tests](docs/BIOME_CLOUD_CONTINUITY.md).
+
 ## Unreleased — gentle seasonal light and flora
 
 Smooth foliage, ice, day/night and desktop seasonal light at calendar edges;

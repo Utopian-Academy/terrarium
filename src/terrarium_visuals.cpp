@@ -646,9 +646,7 @@ bool tryColorFaunaGlyph(char glyph, RGB& color) {
 uint8_t adjustedCloudCoverage(const World& world, int worldX, int worldY) {
   uint8_t cloud = sampleCloud(world.clouds, worldX, worldY);
   cloud = (uint8_t)std::min<int>(255, (int)(cloud * world.cloudOpacity));
-  if (world.biome == TROPICAL) cloud = (uint8_t)std::max<int>(0, cloud - 35);
-  if (world.biome == DESERT) cloud = (uint8_t)std::max<int>(0, cloud - 25);
-  return cloud;
+  return (uint8_t)std::max(0, int(cloud)-int(std::lround(world.cloudBias)));
 }
 
 char terrainGlyphVariant(char terrainGlyph, uint32_t hash, Season season,

@@ -930,10 +930,21 @@ static inline bool blocksEntity(char terrain, uint8_t waterDepth) {
   return false;
 }
 
-void initClouds(Clouds& c, Rng& r, Biome b) {
+static float biomeCloudMean(Biome b) {
   float base = (b==WETLAND) ? 110.f : (b==ALPINE ? 80.f : 95.f);
   if (b==ALIEN) base = 105.f;
   if (b==TROPICAL) base = 92.f;
+  return base;
+}
+static float biomeCloudOpacity(Biome b) {
+  return b==TROPICAL ? .40f : b==DESERT ? .35f : b==ALIEN ? .75f : 1.f;
+}
+static float biomeCloudBias(Biome b) {
+  return b==TROPICAL ? 35.f : b==DESERT ? 25.f : 0.f;
+}
+
+void initClouds(Clouds& c, Rng& r, Biome b) {
+  float base = biomeCloudMean(b);
   for (int y=0; y<CH; ++y) for (int x=0; x<CW; ++x) {
     float n = r.u01();
     int v = int(base + (n-0.5f)*120.f);
@@ -941,6 +952,47 @@ void initClouds(Clouds& c, Rng& r, Biome b) {
   }
   c.offX = r.u01() * CW;
   c.offY = r.u01() * CH;
+}
+
+// The B key changes ecology gradually; it is not a newly seeded world.
+void startBiomeMorph(World& w) {
+  w.targetBiome = Biome((int(w.biome) + 1) % BIOME_COUNT);
+  w.biomeMorphActive = true;
+  w.biomeMorphT = 0.f;
+  w.bwFrom = w.bw;
+  w.bwTo = weightsFor(w.targetBiome);
+  w.cloudFromMean = w.cloudClimateMean;
+  w.cloudFromOpacity = w.cloudOpacity;
+  w.cloudFromBias = w.cloudBias;
+  w.biome = w.targetBiome;
+  w.biomeFadeDir = 0;
+  w.biomeFade = 0.f;
+}
+
+void advanceBiomeMorph(World& w) {
+  if (!w.biomeMorphActive) return;
+  // Forty-two simulation ticks (~7 seconds at default speed). Pausing
+  // freezes the transition, and rendering faster cannot accelerate it.
+  w.biomeMorphT = std::min(1.f, w.biomeMorphT + 1.f/42.f);
+  if (w.biomeMorphT > 1.f - 0.00001f) w.biomeMorphT = 1.f;
+  float t = w.biomeMorphT;
+  t = t*t*(3.f-2.f*t);
+  auto blend = [t](float a,float b){return a+(b-a)*t;};
+  w.bw = lerpBiomeWeights(w.bwFrom,w.bwTo,t);
+
+  const float density = blend(w.cloudFromMean,biomeCloudMean(w.targetBiome));
+  const int delta = int(std::lround(density))-int(std::lround(w.cloudClimateMean));
+  // Only shift density (at most a couple of integer levels per tick).
+  // Preserve the evolved cloud shape, advective offsets, and RNG stream.
+  if (delta) for (auto& c : w.clouds.field) c=clampU8(int(c)+delta);
+  w.cloudClimateMean = density;
+  w.cloudBias = blend(w.cloudFromBias,biomeCloudBias(w.targetBiome));
+  if (g_weatherMode != 1 || !liveWeatherNow().valid)
+    w.cloudOpacity = blend(w.cloudFromOpacity,biomeCloudOpacity(w.targetBiome));
+  if (w.biomeMorphT >= 1.f) {
+    w.biomeMorphActive = false;
+    w.bw = w.bwTo;
+  }
 }
 
 static void blurClouds(Clouds& c) {
@@ -1623,10 +1675,9 @@ w.biome = biome;
   w.weather = Weather{};
   w.clouds = Clouds{};
   initClouds(w.clouds, r, biome);
-  w.cloudOpacity = 1.0f;
-  if (biome==TROPICAL) w.cloudOpacity = 0.40f;
-  if (biome==DESERT)   w.cloudOpacity = 0.35f;
-  if (biome==ALIEN)    w.cloudOpacity = 0.75f;
+  w.cloudOpacity = w.cloudFromOpacity = biomeCloudOpacity(biome);
+  w.cloudClimateMean = w.cloudFromMean = biomeCloudMean(biome);
+  w.cloudBias = w.cloudFromBias = biomeCloudBias(biome);
   genHeight(w, (uint32_t)r.i(0, 0x7fffffff));
   // Biome-specific base terrain + sea level shaping
   if (biome == DESERT) {
@@ -3316,6 +3367,7 @@ static void maybeSpawnAncientTree(World& w, Rng& r) {
 
 // ---------------- Step ----------------
 void step(World& w, Rng& r, std::string& banner, int tick) {
+  advanceBiomeMorph(w);
   clearOverlay(w);
   // keep the Legendary Couple in play
   ensureLegendaryCouple(w, r);

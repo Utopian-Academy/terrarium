@@ -349,7 +349,7 @@ void handleKeyDown(SDL_Keycode key, RuntimeResources& resources, LoopState& loop
       uiLang = (uiLang == UI_EN) ? UI_KATA : UI_EN;
       break;
     case SDLK_b:
-      startBiomeMorph(world, rng);
+      startBiomeMorph(world);
       break;
     case SDLK_SPACE:
       loop.paused = !loop.paused;
@@ -542,8 +542,6 @@ void updateAndRender(RuntimeResources& resources, LoopState& loop, World& world,
   loop.lastRippleUpdate = now;
   updateRipples((float)rippleDtMs / 1000.0f);
   const int msPerTick = 1000 / std::max(1, loop.tps);
-
-  advanceBiomeFade(world, rng);
 
   if (!loop.paused && dtMs >= msPerTick) {
     loop.lastFrame = now;
