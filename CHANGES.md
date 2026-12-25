@@ -1,5 +1,11 @@
 # Terrarium changes
 
+## Unreleased — experimental microclimates
+
+Opt-in local elevation temperature, actual wind orographic rainfall and moisture
+regrowth, with appended (70, 71) soil and rain-shadow mod sources. See
+[climate diagnostics, scope and tests](docs/MICROCLIMATES.md).
+
 ## Unreleased — experimental catchments
 
 Opt-in drainage-connected river seeding for six land biomes; all legacy worlds

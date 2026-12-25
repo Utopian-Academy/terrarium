@@ -123,6 +123,17 @@ if(BUILD_TESTING)
   add_test(NAME terrarium-watershed-check COMMAND terrarium-watershed-check)
 endif()
 
+add_executable(terrarium-microclimate-check
+  tools/terrarium_microclimate_check.cpp
+  src/terrarium_core.cpp
+)
+target_compile_definitions(terrarium-microclimate-check PRIVATE
+  TERRA_W=${TERRA_CONTACT_SIZE} TERRA_H=${TERRA_CONTACT_SIZE} SDL_MAIN_HANDLED)
+target_include_directories(terrarium-microclimate-check PRIVATE src)
+if(BUILD_TESTING)
+  add_test(NAME terrarium-microclimate-check COMMAND terrarium-microclimate-check)
+endif()
+
 if(TERRARIUM_USE_FLUIDSYNTH)
   pkg_check_modules(FLUIDSYNTH REQUIRED fluidsynth)
   target_compile_definitions(terrarium PRIVATE USE_FLUIDSYNTH)
