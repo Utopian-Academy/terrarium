@@ -2,6 +2,15 @@
 
 #include <cstdio>
 #include <cstring>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 #include <sys/stat.h>
 #include <sys/types.h>
 #ifdef _WIN32
@@ -38,8 +47,23 @@ static void ensureParentDir(const std::string& path) {
 
 bool savePatch(const std::string& path, int rootKey, int scaleType) {
   ensureParentDir(path);
-  FILE* f = std::fopen(path.c_str(), "w");
-  if (!f) return false;
+  namespace fs=std::filesystem;
+  std::error_code ec;
+  // Do not replace devices, directories or symlinks with a patch.
+  auto status=fs::symlink_status(path,ec);
+  if(ec && ec!=std::errc::no_such_file_or_directory)return false;
+  if(fs::exists(status) && !fs::is_regular_file(status))return false;
+  // Exclusive temporary sibling keeps the last valid patch intact even
+  // if the write fails or another process saves concurrently.
+  static std::atomic<unsigned> sequence{0};
+  std::string temp;
+  FILE* f=nullptr;
+  for(int attempt=0;attempt<8&&!f;++attempt){
+    temp=path+".tmp."+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+
+         "."+std::to_string(sequence.fetch_add(1,std::memory_order_relaxed));
+    f=std::fopen(temp.c_str(),"wbx");
+  }
+  if(!f)return false;
 
   std::fprintf(f, "terrarium-patch 1\n");
   std::fprintf(f, "alea %.4f %.4f %.4f %.4f %.4f %.4f %.4f\n",
@@ -61,8 +85,22 @@ bool savePatch(const std::string& path, int rootKey, int scaleType) {
     std::fprintf(f, "slot %d %d %d %.4f %.4f %d %d\n", i, m.src, m.dest,
                  m.amt, m.smooth, m.enabled ? 1 : 0, m.cc);
   }
-  std::fclose(f);
-  return true;
+  bool ok=std::fflush(f)==0 && !std::ferror(f);
+#ifdef _WIN32
+  if(ok)ok=_commit(_fileno(f))==0;
+#else
+  if(ok)ok=::fsync(fileno(f))==0;
+#endif
+  if(std::fclose(f)!=0)ok=false;
+  if(ok){
+#ifdef _WIN32
+    ok=MoveFileExA(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+#else
+    ok=std::rename(temp.c_str(),path.c_str())==0;
+#endif
+  }
+  if(!ok)fs::remove(temp,ec);
+  return ok;
 }
 
 bool loadPatch(const std::string& path, int& rootKey, int& scaleType) {
@@ -72,17 +110,29 @@ bool loadPatch(const std::string& path, int& rootKey, int& scaleType) {
   char line[512];
   bool valid = false;
   while (std::fgets(line, sizeof(line), f)) {
-    if (std::strncmp(line, "terrarium-patch", 15) == 0) {
-      valid = true;
+    if(!valid){
+      line[std::strcspn(line,"\r\n")]='\0';
+      if(std::strcmp(line,"terrarium-patch 1")!=0)break;
+      valid=true;
       continue;
     }
-    if (!valid) break;
 
     if (std::strncmp(line, "alea ", 5) == 0) {
-      std::sscanf(line + 5, "%f %f %f %f %f %f %f", &g_alea.chaos,
-                  &g_alea.rainChance, &g_alea.spawnChance,
-                  &g_alea.mutationRate, &g_alea.drift, &g_alea.noteLen,
-                  &g_alea.holdChance);
+      AleaWeights a=g_alea;
+      if(std::sscanf(line+5,"%f %f %f %f %f %f %f",&a.chaos,&a.rainChance,&a.spawnChance,
+          &a.mutationRate,&a.drift,&a.noteLen,&a.holdChance)==7 &&
+          std::isfinite(a.chaos)&&std::isfinite(a.rainChance)&&std::isfinite(a.spawnChance)&&
+          std::isfinite(a.mutationRate)&&std::isfinite(a.drift)&&std::isfinite(a.noteLen)&&
+          std::isfinite(a.holdChance)){
+        a.chaos=std::clamp(a.chaos,0.f,2.f);
+        a.rainChance=std::clamp(a.rainChance,0.f,2.f);
+        a.spawnChance=std::clamp(a.spawnChance,0.f,2.f);
+        a.mutationRate=std::clamp(a.mutationRate,0.f,2.f);
+        a.drift=std::clamp(a.drift,0.f,2.f);
+        a.noteLen=std::clamp(a.noteLen,.1f,2.5f);
+        a.holdChance=std::clamp(a.holdChance,0.f,.5f);
+        g_alea=a;
+      }
     } else if (std::strncmp(line, "key ", 4) == 0) {
       int rk = rootKey, st = scaleType;
       if (std::sscanf(line + 4, "%d %d", &rk, &st) == 2) {
@@ -94,7 +144,7 @@ bool loadPatch(const std::string& path, int& rootKey, int& scaleType) {
       float vel;
       if (std::sscanf(line + 6, "%d %d %d %d %d %d %d %f %d", &v, &prog, &msb,
                       &lsb, &mn, &mx, &tr, &vel, &manual) == 9 &&
-          v >= 0 && v < NUM_VOICES) {
+          v >= 0 && v < NUM_VOICES && std::isfinite(vel)) {
         g_voice[v].program = clampi(prog, 0, 127);
         g_voice[v].bankMSB = clampi(msb, 0, 127);
         g_voice[v].bankLSB = clampi(lsb, 0, 127);
@@ -108,14 +158,14 @@ bool loadPatch(const std::string& path, int& rootKey, int& scaleType) {
       int v, mute;
       float fader;
       if (std::sscanf(line + 6, "%d %f %d", &v, &fader, &mute) == 3 &&
-          v >= 0 && v < NUM_VOICES) {
+          v >= 0 && v < NUM_VOICES && std::isfinite(fader)) {
         g_voiceFader[v] = std::clamp(fader, 0.0f, 2.0f);
         g_voiceMute[v] = mute != 0;
       }
     } else if (std::strncmp(line, "drums ", 6) == 0) {
       int mute;
       float fader;
-      if (std::sscanf(line + 6, "%f %d", &fader, &mute) == 2) {
+      if (std::sscanf(line + 6, "%f %d", &fader, &mute) == 2 && std::isfinite(fader)) {
         g_drumsFader = std::clamp(fader, 0.0f, 2.0f);
         g_drumsMute = mute != 0;
       }
@@ -124,7 +174,7 @@ bool loadPatch(const std::string& path, int& rootKey, int& scaleType) {
       float amt, smooth;
       if (std::sscanf(line + 5, "%d %d %d %f %f %d %d", &i, &src, &dest, &amt,
                       &smooth, &enabled, &cc) == 7 &&
-          i >= 0 && i < MOD_SLOTS) {
+          i >= 0 && i < MOD_SLOTS && std::isfinite(amt) && std::isfinite(smooth)) {
         g_modMap[i].src = clampi(src, 0, MOD_N - 1);
         g_modMap[i].dest = clampi(dest, DEST_NONE, DEST_COUNT - 1);
         g_modMap[i].amt = std::clamp(amt, -2.0f, 2.0f);
@@ -188,7 +238,7 @@ TelemetrySnapshot collectTelemetry(const World& world, int tick) {
   telemetry.fauna01 =
       clamp01(cellCount ? (float)faunaCount / (float)cellCount : 0.0f);
   telemetry.season01 = (float)((int)seasonAt(tick)) / 3.0f;
-  telemetry.biome01 = (float)((int)world.biome) / 5.0f;
+  telemetry.biome01 = clamp01((float)((int)world.biome) / (float)(BIOME_COUNT - 1));
   return telemetry;
 }
 

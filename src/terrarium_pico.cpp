@@ -44,6 +44,8 @@ struct PicoOptions {
   int tps = 60;
   bool fullscreen = false;
   bool circle = false;  // mask to the inscribed circle (round LED panels)
+  bool watersheds = false;
+  bool microclimates = false;
   bool island = false;  // radial island worldgen with an ocean ring
   int driftMin = 0;     // voyage mode: pan to a new biome every N minutes
   uint32_t seed = 0;    // 0 = time-based
@@ -94,6 +96,10 @@ PicoOptions parseArgs(int argc, char** argv) {
       o.fullscreen = true;
     } else if (a == "--circle") {
       o.circle = true;
+    } else if (a == "--watersheds") {
+      o.watersheds = true;
+    } else if (a == "--microclimates") {
+      o.microclimates = true;
     } else if (a == "--island") {
       o.island = true;
     } else if (a == "--drift") {
@@ -164,8 +170,14 @@ uint32_t calibrationPixel(int x, int y, int cropX, int cropY, int n) {
   return 0xFF000000u;
 }
 
+// Monotonic double-precision render clock, immune to SDL 32-bit millisecond wrap.
+double visualSeconds(){
+  static const Uint64 start=SDL_GetPerformanceCounter();
+  return double(SDL_GetPerformanceCounter()-start)/double(SDL_GetPerformanceFrequency());
+}
+
 // Cell colors live in terrarium_pixelview.hpp (shared with the plugin UI).
-uint32_t cellColor(const World& w, int x, int y, int tick, float animT) {
+uint32_t cellColor(const World& w, int x, int y, int tick, double animT) {
   PixelviewRGB c = pixelviewCellColor(w, x, y, tick, animT);
   return 0xFF000000u | ((uint32_t)c.r << 16) | ((uint32_t)c.g << 8) |
          (uint32_t)c.b;  // SDL ARGB8888
@@ -224,6 +236,8 @@ int main(int argc, char** argv) {
   Rng rng(seed);
   World world;
   world.island = opt.island;
+  world.watersheds = opt.watersheds;
+  world.microclimates = opt.microclimates;
   seedWorld(world, rng, opt.biome);
 
   bool running = true, paused = false, dirty = true;
@@ -236,7 +250,7 @@ int main(int argc, char** argv) {
   World nextWorld;
   int nextTick = 0;
   bool panning = false;
-  float panStart = 0.f;
+  double panStart = 0.0;
   Uint32 lastDriftMs = SDL_GetTicks();
   const float kPanSec = 28.f;
 
@@ -345,11 +359,13 @@ int main(int argc, char** argv) {
       } while (stops[pick].b == world.biome && stops[pick].isl == world.island);
       nextWorld = World{};
       nextWorld.island = stops[pick].isl;
+      nextWorld.watersheds = opt.watersheds;
+      nextWorld.microclimates = opt.microclimates;
       rng = Rng(++seed);
       seedWorld(nextWorld, rng, stops[pick].b);
       nextTick = 0;
       panning = true;
-      panStart = (float)now * 0.001f;
+      panStart = visualSeconds();
     }
 
     // Water motion and fireflies run on wall-clock time: repaint ~12fps
@@ -386,7 +402,7 @@ int main(int argc, char** argv) {
       void* pixels = nullptr;
       int pitch = 0;
       if (SDL_LockTexture(frame, nullptr, &pixels, &pitch) == 0) {
-        float animT = (float)SDL_GetTicks() * 0.001f;
+        double animT = visualSeconds();
         // The camera is ALWAYS 1:1. There used to be a gentle push-in across
         // the crossing — a nice idea on a screen, a bad one here. A 1.10x
         // zoom on a 140-cell panel lands every cell between two LEDs, so all

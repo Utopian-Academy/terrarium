@@ -1,5 +1,29 @@
 # Terrarium changes
 
+## Unreleased — experimental microclimates
+
+Opt-in local elevation temperature, actual wind orographic rainfall and moisture
+regrowth, with appended (70, 71) soil and rain-shadow mod sources. See
+[climate diagnostics, scope and tests](docs/MICROCLIMATES.md).
+
+## Unreleased — experimental catchments
+
+Opt-in drainage-connected river seeding for six land biomes; all legacy worlds
+and modulation IDs remain unchanged by default. Added headless oracle and
+world-seed regression, contact sheet option and [scope/limitations](docs/WATERSHEDS.md).
+
+## Unreleased — patch, MIDI and editor reliability
+
+Atomic v1 patch saves and invalid-field rejection, clock-reset MIDI gate repair,
+all nine distinct biome telemetry values and a nonblocking editor frame bridge.
+See [tests and remaining host limits](docs/PLUGIN_HARDENING.md).
+
+## Unreleased — continuous waves and cloud motion
+
+Fixed the abrupt global wave/cloud position jump on wind reversals, with
+per-world motion integration and a continuous shared cloud seam. See
+[reproduction, measured results and acceptance](docs/VISUAL_CONTINUITY.md).
+
 ## 2026-08-05 — a kinder palette, a sky to fly through, and softer crossings
 
 ### The rivers were running whitewater (bug)

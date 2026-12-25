@@ -110,6 +110,69 @@ target_compile_definitions(terrarium-modcheck PRIVATE
   TERRA_W=${TERRA_CONTACT_SIZE} TERRA_H=${TERRA_CONTACT_SIZE} SDL_MAIN_HANDLED)
 target_include_directories(terrarium-modcheck PRIVATE src)
 
+# SDL-free drainage and seeded world regression.
+add_executable(terrarium-watershed-check
+  tools/terrarium_watershed_check.cpp
+  src/terrarium_core.cpp
+)
+target_compile_definitions(terrarium-watershed-check PRIVATE
+  TERRA_W=${TERRA_CONTACT_SIZE} TERRA_H=${TERRA_CONTACT_SIZE} SDL_MAIN_HANDLED)
+target_include_directories(terrarium-watershed-check PRIVATE src)
+include(CTest)
+if(BUILD_TESTING)
+  add_test(NAME terrarium-watershed-check COMMAND terrarium-watershed-check)
+endif()
+
+add_executable(terrarium-microclimate-check
+  tools/terrarium_microclimate_check.cpp
+  src/terrarium_core.cpp
+)
+target_compile_definitions(terrarium-microclimate-check PRIVATE
+  TERRA_W=${TERRA_CONTACT_SIZE} TERRA_H=${TERRA_CONTACT_SIZE} SDL_MAIN_HANDLED)
+target_include_directories(terrarium-microclimate-check PRIVATE src)
+if(BUILD_TESTING)
+  add_test(NAME terrarium-microclimate-check COMMAND terrarium-microclimate-check)
+endif()
+
+# Shared patch/music and plugin frame bridge regression (no SDL or DAW).
+find_package(Threads REQUIRED)
+add_executable(terrarium-patch-check
+  tools/terrarium_patch_check.cpp src/terrarium_core.cpp
+  src/terrarium_patch.cpp src/terrarium_audio.cpp)
+add_executable(terrarium-midi-schedule-check
+  tools/terrarium_midi_schedule_check.cpp src/terrarium_core.cpp src/terrarium_audio.cpp)
+add_executable(terrarium-view-bridge-check tools/terrarium_view_bridge_check.cpp)
+foreach(t terrarium-patch-check terrarium-midi-schedule-check terrarium-view-bridge-check)
+  target_compile_definitions(${t} PRIVATE TERRA_W=${TERRA_CONTACT_SIZE} TERRA_H=${TERRA_CONTACT_SIZE})
+  target_include_directories(${t} PRIVATE src plugin)
+endforeach()
+target_link_libraries(terrarium-view-bridge-check PRIVATE Threads::Threads)
+if(BUILD_TESTING)
+  add_test(NAME terrarium-patch-check COMMAND terrarium-patch-check)
+  add_test(NAME terrarium-midi-schedule-check COMMAND terrarium-midi-schedule-check)
+  add_test(NAME terrarium-view-bridge-check COMMAND terrarium-view-bridge-check)
+endif()
+
+# Native wind reversal/clock wrap and full-frame continuity regression.
+add_executable(terrarium-visual-motion-check
+  tools/terrarium_visual_motion_check.cpp src/terrarium_core.cpp)
+target_compile_definitions(terrarium-visual-motion-check PRIVATE
+  TERRA_W=${TERRA_CONTACT_SIZE} TERRA_H=${TERRA_CONTACT_SIZE})
+target_include_directories(terrarium-visual-motion-check PRIVATE src)
+if(BUILD_TESTING)
+  add_test(NAME terrarium-visual-motion-check COMMAND terrarium-visual-motion-check)
+endif()
+
+# Combined-feature compatibility and presentation isolation.
+add_executable(terrarium-integration-check tools/terrarium_integration_check.cpp
+  src/terrarium_core.cpp src/terrarium_patch.cpp src/terrarium_audio.cpp)
+target_compile_definitions(terrarium-integration-check PRIVATE
+  TERRA_W=${TERRA_CONTACT_SIZE} TERRA_H=${TERRA_CONTACT_SIZE})
+target_include_directories(terrarium-integration-check PRIVATE src)
+if(BUILD_TESTING)
+  add_test(NAME terrarium-integration-check COMMAND terrarium-integration-check)
+endif()
+
 if(TERRARIUM_USE_FLUIDSYNTH)
   pkg_check_modules(FLUIDSYNTH REQUIRED fluidsynth)
   target_compile_definitions(terrarium PRIVATE USE_FLUIDSYNTH)

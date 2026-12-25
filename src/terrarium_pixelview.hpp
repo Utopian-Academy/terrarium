@@ -60,15 +60,15 @@ inline float pixelviewFbm2(int x, int y, float scale, uint32_t salt) {
 // ROTATED, STRETCHED frame — along the wind rather than along the pixel
 // grid — and rounding those coordinates to integers quantises the rotation
 // into visible staircase edges.
-inline float pixelviewValueNoiseF(float fx, float fy, float scale,
+inline float pixelviewValueNoiseF(double fx, double fy, float scale,
                                   uint32_t salt) {
   fx /= scale; fy /= scale;
-  float ffx = std::floor(fx), ffy = std::floor(fy);
-  int ix = (int)ffx, iy = (int)ffy;
-  float tx = fx - ffx, ty = fy - ffy;
+  double ffx = std::floor(fx), ffy = std::floor(fy);
+  int64_t ix = int64_t(ffx), iy = int64_t(ffy);
+  float tx = float(fx - ffx), ty = float(fy - ffy);
   tx = tx * tx * (3.f - 2.f * tx);
   ty = ty * ty * (3.f - 2.f * ty);
-  auto at = [&](int gx, int gy) {
+  auto at = [&](int64_t gx, int64_t gy) {
     return (float)(hash3((uint32_t)gx, (uint32_t)gy, salt) & 1023u) / 1023.f;
   };
   float a = at(ix, iy), b2 = at(ix + 1, iy);
@@ -79,7 +79,7 @@ inline float pixelviewValueNoiseF(float fx, float fy, float scale,
 // Three octaves for clouds: one blob size is a texture, three is a FORM —
 // the big octave gives the mass, the middle the lobes, the small the frayed
 // edge where it is coming apart.
-inline float pixelviewFbm3F(float fx, float fy, float scale, uint32_t salt) {
+inline float pixelviewFbm3F(double fx, double fy, float scale, uint32_t salt) {
   return pixelviewValueNoiseF(fx, fy, scale, salt) * 0.54f +
          pixelviewValueNoiseF(fx, fy, scale * 0.45f, salt ^ 0x9E37u) * 0.31f +
          pixelviewValueNoiseF(fx, fy, scale * 0.19f, salt ^ 0x2C1Fu) * 0.15f;
@@ -96,7 +96,7 @@ inline float pixelviewFbm3F(float fx, float fy, float scale, uint32_t salt) {
 // another noise field, so boundaries wander and fold back on themselves
 // instead of running smoothly. Neither is expensive; together they are the
 // difference between a lava lamp and a sky.
-inline float pixelviewBillowF(float fx, float fy, float scale, uint32_t salt) {
+inline float pixelviewBillowF(double fx, double fy, float scale, uint32_t salt) {
   auto oct = [&](float s, uint32_t k) {
     float n = pixelviewValueNoiseF(fx, fy, s, salt ^ k);
     return 1.f - std::fabs(2.f * n - 1.f);        // crease at the midline
@@ -110,7 +110,7 @@ inline float pixelviewBillowF(float fx, float fy, float scale, uint32_t salt) {
          oct(scale * 0.19f, 0x2C1Fu) * 0.12f;
 }
 
-inline float pixelviewCloudF(float fx, float fy, float scale, uint32_t salt) {
+inline float pixelviewCloudF(double fx, double fy, float scale, uint32_t salt) {
   // Warp by a lower-frequency field, offset per axis. The 0.5 shift keeps
   // the two warp channels from being the same wave. Kept MODEST: a strong
   // warp swirls the field into marbling, which is a different wrong answer
@@ -120,7 +120,7 @@ inline float pixelviewCloudF(float fx, float fy, float scale, uint32_t salt) {
   float wv = pixelviewValueNoiseF(fx - 8.9f, fy + 44.1f, scale * 1.9f,
                                   salt ^ 0x3B0Du) - 0.5f;
   const float warp = scale * 0.22f;
-  float wxx = fx + wu * warp, wyy = fy + wv * warp;
+  double wxx = fx + wu * warp, wyy = fy + wv * warp;
   // Smooth fBm carries the MASS (where cloud is at all); billow supplies the
   // lobes and creases within it. Pure billow is all edge and no body; pure
   // fBm is the metaball. The blend is the cloud.
@@ -136,18 +136,19 @@ inline float pixelviewCloudF(float fx, float fy, float scale, uint32_t salt) {
 // No per-cell hash here any more, by design: everything this returns is a
 // property of the WATER at a place, not of the cell that happens to be
 // drawing it. That is what makes neighbours agree.
-inline float pixelviewSwell(const World& w, int x, int y, float animT,
+inline float pixelviewSwell(const World& w, int x, int y, double visualT,
                             float* grpOut, float* chopOut = nullptr) {
   // A sea current, not a bullseye: one coherent directional flow across
   // the whole ocean (radial island waves read as a clock face). Wind sets
   // the heading; it veers slowly (~10 min) so the sea never goes static.
-  float wa = (w.wind.dx == 0 && w.wind.dy == 0)
-                 ? 0.7f
-                 : std::atan2((float)w.wind.dy, (float)w.wind.dx);
-  wa += 0.5f * std::sin(animT * 0.009f);
-  float ca = std::cos(wa), sa = std::sin(wa);
-  float base = (float)x * ca + (float)y * sa;
-  float along = (float)y * ca - (float)x * sa;   // along the crest
+  const VisualMotion& motion=visualMotionAt(w,visualT);
+  // All frequencies below are integer multiples of 0.001 radians/second;
+  // this common period keeps phases continuous without long-uptime float loss.
+  float animT=motion.waveTime;
+  float ca=motion.waveCos,sa=motion.waveSin;
+  float px=float(x)-.5f*W,py=float(y)-.5f*H;
+  float base=px*ca+py*sa;
+  float along=py*ca-px*sa;
   float ang = 0.13f * along;
 
   // Primary swell: LONG-CRESTED. Real ground swell arrives as coherent lines
@@ -157,8 +158,7 @@ inline float pixelviewSwell(const World& w, int x, int y, float animT,
                       0.42f * std::sin(ang * 1.3f + animT * 0.13f));
   // Secondary train, crossing at a slight angle: the interference between two
   // swells is what stops a sea looking like corrugated iron.
-  float wa2 = wa + 0.42f;
-  float base2 = (float)x * std::cos(wa2) + (float)y * std::sin(wa2);
+  float base2 = px*motion.crossCos + py*motion.crossSin;
   float s2 = std::sin(0.21f * base2 + animT * 1.02f +
                       0.5f * std::sin(ang * 0.7f - animT * 0.09f));
   // Sets: long groups, so the sea breathes instead of pulsing evenly.
@@ -187,7 +187,7 @@ inline float pixelviewSwell(const World& w, int x, int y, float animT,
                          cw * 1.3f) * 0.4f) *
                (0.55f + 0.45f * grp);
   // Wave energy follows the wind (live mode: the real wind).
-  float energy = 0.70f + 0.10f * (float)w.wind.strength;
+  float energy = 0.70f + 0.10f * motion.strength;
   if (chopOut) *chopOut = chop * (0.35f + 0.65f * energy);
   return (0.62f * s1 + 0.38f * s2) * grp * energy;
 }
@@ -713,24 +713,24 @@ inline const PixelviewSkyDeckCfg* pixelviewSkyDecks() {
 }
 
 struct PixelviewSkyField {
-  float t = -1e9f;
+  double t = -1e9;
   uint32_t seed = 0;
+  const World* world = nullptr;
+  uint64_t revision=0;
+  float heading=0.f,strength=0.f;
+  double distance=0.0;
   std::vector<float> d[3];
 };
 
 inline const PixelviewSkyField& pixelviewSkyFieldAt(const World& w,
-                                                    float animT) {
+                                                    double animT) {
   static PixelviewSkyField F;
-  if (F.t == animT && F.seed == w.worldSeed) return F;
-  F.t = animT;
-  F.seed = w.worldSeed;
-
-  float wx = (w.wind.dx == 0 && w.wind.dy == 0) ? 0.55f : (float)w.wind.dx;
-  float wy = (float)w.wind.dy;
-  float wind = 0.85f + 0.35f * (float)w.wind.strength;
-  float wlen = std::sqrt(wx * wx + wy * wy);
-  if (wlen < 0.001f) { wx = 1.f; wy = 0.f; wlen = 1.f; }
-  float ca = wx / wlen, sa = wy / wlen;
+  const auto& motion=visualMotionAt(w,animT);
+  if(F.t==animT && F.seed==w.worldSeed && F.world==&w && F.revision==motion.revision &&
+     F.heading==motion.heading && F.strength==motion.strength && F.distance==motion.cloudDistance)return F;
+  F.t=animT; F.seed=w.worldSeed; F.world=&w; F.revision=motion.revision;
+  F.heading=motion.heading; F.strength=motion.strength; F.distance=motion.cloudDistance;
+  float ca=motion.headingCos,sa=motion.headingSin;
 
   // Evaluated on a HALF-RESOLUTION lattice and bilinearly expanded. The
   // smallest feature any deck carries is a couple of cells across, and a
@@ -745,18 +745,18 @@ inline const PixelviewSkyField& pixelviewSkyFieldAt(const World& w,
   for (int L = 0; L < 3; ++L) {
     const PixelviewSkyDeckCfg& D = decks[L];
     if (F.d[L].size() != (size_t)W * H) F.d[L].assign((size_t)W * H, 0.f);
-    float drift = animT * D.speed * wind * 2.4f * wlen;
-    float stretch = D.stretch * (1.f + 0.45f * (float)w.wind.strength);
+    float stretch = D.stretch*(1.f+0.45f*motion.strength);
+    // Integrate along the layer's noise coordinate. Never rotate or scale
+    // accumulated distance using today's heading: that teleports the deck.
+    double drift=motion.cloudDistance*D.speed/D.stretch;
     uint32_t salt = w.worldSeed ^ (0x51000u + (uint32_t)L * 0x77u);
 
     for (int hy = 0; hy < HHn; ++hy) {
       for (int hx = 0; hx < HWn; ++hx) {
-        float px2 = (float)(hx * 2) - ca * drift;
-        float py2 = (float)(hy * 2) - sa * drift;
-        float u = px2 * ca + py2 * sa;
-        float v = -px2 * sa + py2 * ca;
-        tmp[(size_t)hy * HWn + hx] =
-            pixelviewCloudF(u / stretch, v, D.scale, salt);
+        float px2=float(hx*2)-.5f*W,py2=float(hy*2)-.5f*H;
+        double u=(px2*ca+py2*sa)/stretch+.5f*W/D.stretch-drift;
+        float v=-px2*sa+py2*ca+.5f*H;
+        tmp[(size_t)hy*HWn+hx]=pixelviewCloudF(u,v,D.scale,salt);
       }
     }
     for (int y = 0; y < H; ++y) {
@@ -780,9 +780,10 @@ inline const PixelviewSkyField& pixelviewSkyFieldAt(const World& w,
 // The whole sky, for one cell. Returns the colour directly — there is no
 // terrain underneath to blend with, so this replaces the palette outright
 // the way ALIEN does rather than tinting anything.
-inline void pixelviewSkyCell(const World& w, int x, int y, float animT,
+inline void pixelviewSkyCell(const World& w, int x, int y, double visualT,
                              const Daylight& dl, float& rr, float& gg,
                              float& bb) {
+  const float animT=float(visualT);
   const float fw = (float)W, fh = (float)H;
   const float fx = (float)x, fy = (float)y;
 
@@ -836,9 +837,7 @@ inline void pixelviewSkyCell(const World& w, int x, int y, float animT,
   // Three decks at different heights, drifting at different speeds. The
   // parallax between them is the entire illusion of depth: one layer of
   // noise, however pretty, reads as a texture on a flat wall.
-  float wx = (w.wind.dx == 0 && w.wind.dy == 0) ? 0.55f : (float)w.wind.dx;
-  float wy = (float)w.wind.dy;
-  float wind = 0.85f + 0.35f * (float)w.wind.strength;
+  const auto& motion=visualMotionAt(w,visualT);
 
   // Coverage is per-deck, but what you SEE is the union of three, and the
   // union of three half-covered decks is a 90% overcast. Each one has to be
@@ -846,12 +845,10 @@ inline void pixelviewSkyCell(const World& w, int x, int y, float animT,
   // panel is open air, which is what lets the blue read and gives the
   // traffic something to cross.
   const PixelviewSkyDeckCfg* decks = pixelviewSkyDecks();
-  const PixelviewSkyField& F = pixelviewSkyFieldAt(w, animT);
+  const PixelviewSkyField& F = pixelviewSkyFieldAt(w, visualT);
 
-  // The wind's frame — the streaks below still use it.
-  float wlen = std::sqrt(wx * wx + wy * wy);
-  if (wlen < 0.001f) { wx = 1.f; wy = 0.f; wlen = 1.f; }
-  float ca = wx / wlen, sa = wy / wlen;
+  // Shading and streaks share the continuous wind heading.
+  float ca=motion.headingCos,sa=motion.headingSin;
 
   // The sun's azimuth swings through the day, so the relief on the clouds
   // turns with it: side-lit at dawn and dusk, when a sky looks best.
@@ -871,8 +868,8 @@ inline void pixelviewSkyCell(const World& w, int x, int y, float animT,
 
     // The world's own weather opens and closes the sky, so an overcast in
     // the sim is an overcast up here too.
-    float cover = D.cover + 0.20f * w.weather.rainStrength +
-                  0.05f * std::sin(animT * 0.033f + (float)L);
+    float cover = D.cover + 0.20f * motion.rain +
+                  0.05f * std::sin(float(std::fmod(motion.seconds,190.39955476))*0.033f + (float)L);
     float thr = 1.f - cover;
     float a = std::clamp((n - thr) / std::max(0.04f, D.soft), 0.f, 1.f);
     if (a <= 0.f) continue;
@@ -921,9 +918,9 @@ inline void pixelviewSkyCell(const World& w, int x, int y, float animT,
   // something unambiguously moving and unambiguously DIRECTIONAL, so the
   // clouds read as being pushed rather than as a texture that slides.
   {
-    float sp = 5.5f * (0.6f + 0.5f * (float)w.wind.strength);
-    float pu = ((float)x * ca + (float)y * sa) - animT * sp;
-    float pv = -(float)x * sa + (float)y * ca;
+    float rx=float(x)-.5f*W,ry=float(y)-.5f*H;
+    double pu=rx*ca+ry*sa+.5f*W-motion.streakDistance;
+    float pv=-rx*sa+ry*ca+.5f*H;
     float s = pixelviewValueNoiseF(pu / 9.0f, pv, 15.f, w.worldSeed ^ 0x71DDu);
     if (s > 0.80f) {
       float k = (s - 0.80f) / 0.20f * 0.15f * (0.4f + 0.6f * lv);
@@ -2394,15 +2391,9 @@ inline void pixelviewHarmonise(float& rr, float& gg, float& bb, float amt,
   }
 }
 
-// Nearest-neighbour cloud sample (the full app does bilinear; not needed at
-// 1px/cell).
-inline uint8_t pixelviewCloudAt(const World& w, int x, int y) {
-  int cx = ((int)(((float)x / (float)W) * CW + w.clouds.offX)) % CW;
-  int cy = ((int)(((float)y / (float)H) * CH + w.clouds.offY)) % CH;
-  if (cx < 0) cx += CW;
-  if (cy < 0) cy += CH;
-  uint8_t c = w.clouds.field[cy * CW + cx];
-  return (uint8_t)std::min<int>(255, (int)(c * w.cloudOpacity));
+// Fractional cloud offsets blend across cells and periodic seams.
+inline uint8_t pixelviewCloudAt(const World& w,int x,int y){
+  return uint8_t(std::clamp(float(sampleCloudCell(w.clouds,x,y))*w.cloudOpacity,0.f,255.f));
 }
 
 // ---------------------------------------------------------------------------
@@ -2505,8 +2496,34 @@ inline void pixelviewFlowerColor(const World& w, char t, int x, int y,
 // animT: seconds for water motion; pass wall-clock time for smooth flow
 // between sim ticks (defaults to tick-derived time when negative).
 inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
-                                       float animT = -1.0f) {
-  if (animT < 0.0f) animT = (float)tick * 0.2f;
+                                       double visualT = -1.0) {
+  if (visualT < 0.0) visualT = double(tick) * 0.2;
+  float animT=float(visualT);
+  visualMotionAt(w,visualT);
+  // SKY entirely replaces the ground pass. Skip work whose colors would
+  // be discarded, including the ground cloud-shadow sample.
+  if (w.biome == SKY) {
+    float rr=0.f,gg=0.f,bb=0.f;
+    Daylight dl=daylightNow(tick);
+    pixelviewSkyCell(w, x, y, visualT, dl, rr, gg, bb);
+    // Only the split tone and black lift, never the chroma ceiling: the
+    // balloons and the mane are the point.
+    pixelviewHarmonise(rr, gg, bb, displayHarmony(), 0.0f);
+    float lift = displayLift();
+    if (lift > 1.001f) {
+      rr = 255.f * (1.f - std::pow(1.f - std::clamp(rr / 255.f, 0.f, 1.f), lift));
+      gg = 255.f * (1.f - std::pow(1.f - std::clamp(gg / 255.f, 0.f, 1.f), lift));
+      bb = 255.f * (1.f - std::pow(1.f - std::clamp(bb / 255.f, 0.f, 1.f), lift));
+    }
+    float ck2 = displayContrast();
+    if (ck2 != 1.0f) {
+      rr = (rr - 128.f) * ck2 + 128.f;
+      gg = (gg - 128.f) * ck2 + 128.f;
+      bb = (bb - 128.f) * ck2 + 128.f;
+    }
+    return PixelviewRGB{clampU8((int)rr), clampU8((int)gg), clampU8((int)bb)};
+  }
+
   // Small stable per-cell jitter so flat areas read as texture, not banding.
   uint32_t h = hash3((uint32_t)x, (uint32_t)y, w.worldSeed);
   int j = (int)(h & 15u) - 8;
@@ -2550,6 +2567,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
     r = 140 + (int)(oh & 0x7F); g = 140 + (int)((oh >> 7) & 0x7F);
     b = 140 + (int)((oh >> 14) & 0x7F);
   } else if (d > 0) {
+    const double waterT=w.visualMotion.seconds;
     // Layered blues, Surf Sandbox style: pale aqua shallows deepening to
     // rich navy (was inverted — deep water rendered brighter than shallow).
     int dd = std::min<int>(7, d);
@@ -2670,7 +2688,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
         // phase from WORLD position only, so neighbouring cells are on the
         // same wave and it reads as a surface rather than as a boil. No
         // break and no glint: there is no fetch in here to build either.
-        float ph = 0.28f * ((float)x + 0.62f * (float)y) - animT * 0.75f;
+        double ph = 0.28 * ((float)x + 0.62f * (float)y) - waterT * .75;
         float ripple = 0.68f * std::sin(ph) +
                        0.32f * std::sin(ph * 0.43f + 1.7f);
         int lift = (int)(ripple * 7.f);
@@ -2678,7 +2696,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
       } else if (river) {
         float fx = (float)((gx > 0) - (gx < 0));
         float fy = (float)((gy > 0) - (gy < 0));
-        float ph = 0.8f * ((float)x * fx + (float)y * fy) - animT * 2.8f;
+        double ph = 0.8 * ((float)x * fx + (float)y * fy) - waterT * 2.8;
         float ripple = std::sin(ph + 0.7f * std::sin(ph * 0.37f + (float)(h & 7u)));
         int lift = (int)(ripple * 14.f);
         r += lift / 2; g += lift; b += lift;
@@ -2691,7 +2709,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
         // Previously the deep and the shallows ran different maths, so big
         // bands marched across open water and never broke on anything.
         float grp, chop;
-        float swell = pixelviewSwell(w, x, y, animT, &grp, &chop);
+        float swell = pixelviewSwell(w, x, y, visualT, &grp, &chop);
 
         // How much this cell feels the bottom: 0 in the deep, 1 in the surf.
         float shoal = std::clamp((5.f - (float)d) / 4.f, 0.f, 1.f);
@@ -2749,7 +2767,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
         // follows the slope, so the sets are still legible as movement.
         if (shoal < 0.45f) {
           float slope = std::fabs(swell) * (1.25f - 0.5f * displaySwell());
-          uint32_t gh = hash3((uint32_t)x, (uint32_t)(y + (int)(animT * 4.f)),
+          uint32_t gh = hash3((uint32_t)x, uint32_t(int64_t(y)+int64_t(waterT*4.)),
                               w.worldSeed ^ 0x611778u);
           uint32_t density = (uint32_t)(90.f - 62.f * slope);
           if (density < 8u) density = 8u;
@@ -2767,9 +2785,10 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
         if (surf > thresh) {
           float over = std::clamp((surf - thresh) / std::max(0.12f, 1.f - thresh), 0.f, 1.f);
           uint32_t cellId = hash3((uint32_t)(x / 2), (uint32_t)(y / 2), w.worldSeed);
-          uint32_t epoch = (uint32_t)(animT * 1.7f);
+          double age=waterT*1.7;
+          uint32_t epoch=uint32_t(int64_t(age));
           uint32_t bh = hash3(cellId, epoch, 0xB2EAu);
-          float life = (animT * 1.7f) - (float)epoch;
+          float life=float(age-std::floor(age));
           // In the surf zone it always breaks; offshore only sometimes.
           bool breaking = shoal > 0.55f ||
                           (bh % 100u) < (uint32_t)(10.f + 60.f * over);
@@ -2795,8 +2814,8 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
           // where one cell is one LED that is exactly how it read. A noise
           // field drifting shorewards gives the same broken, patchy cover
           // and gives it somewhere to be going.
-          float fn = pixelviewValueNoiseF((float)x + animT * 1.7f,
-                                          (float)y + animT * 1.1f, 5.5f,
+          float fn = pixelviewValueNoiseF(double(x)+waterT*1.7,
+                                          double(y)+waterT*1.1, 5.5f,
                                           w.worldSeed ^ 0xF0AAu);
           if (fn > 0.50f) {
             float k = wash * std::min(1.f, (fn - 0.50f) / 0.18f);
@@ -2808,7 +2827,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
 
         // Spindrift blowing off the biggest crests.
         if (surf > 0.55f && shoal < 0.5f) {
-          uint32_t sp = hash3((uint32_t)x, (uint32_t)(y + (int)(animT * 3.f)),
+          uint32_t sp = hash3((uint32_t)x, uint32_t(int64_t(y)+int64_t(waterT*3.)),
                               w.worldSeed ^ 0x5D1F7u);
           if ((sp % 90u) == 0u) { r += 55; g += 60; b += 62; }
         }
@@ -3271,40 +3290,14 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
   float gg = (float)g * bright * (1.f + 0.04f * (dl.warm > 0.f ? dl.warm : 0.f));
   float bb = (float)b * bright * (1.f - 0.18f * dl.warm);
 
-  // The sky replaces all of the above. It takes the daylight directly
-  // rather than through the cloud-shadow/brightness chain, because up here
-  // the clouds are the subject rather than something casting on the ground,
-  // and a cloud shadow falling on the sky itself is a contradiction.
-  if (w.biome == SKY) {
-    pixelviewSkyCell(w, x, y, animT, dl, rr, gg, bb);
-    // Only the split tone and black lift, never the chroma ceiling: the
-    // balloons and the mane are the point.
-    pixelviewHarmonise(rr, gg, bb, displayHarmony(), 0.0f);
-    float lift = displayLift();
-    if (lift > 1.001f) {
-      rr = 255.f * (1.f - std::pow(1.f - std::clamp(rr / 255.f, 0.f, 1.f), lift));
-      gg = 255.f * (1.f - std::pow(1.f - std::clamp(gg / 255.f, 0.f, 1.f), lift));
-      bb = 255.f * (1.f - std::pow(1.f - std::clamp(bb / 255.f, 0.f, 1.f), lift));
-    }
-    float ck2 = displayContrast();
-    if (ck2 != 1.0f) {
-      rr = (rr - 128.f) * ck2 + 128.f;
-      gg = (gg - 128.f) * ck2 + 128.f;
-      bb = (bb - 128.f) * ck2 + 128.f;
-    }
-    return PixelviewRGB{clampU8((int)rr), clampU8((int)gg), clampU8((int)bb)};
-  }
-
   // Things in the air: leaves off the turning wood in autumn, blossom in
   // spring. They blow with the wind, which also makes the wind visible.
   if (w.biome != TROPICAL && w.biome != ALIEN && d == 0 && e == ' ' &&
       (season == AUTUMN || season == SPRING)) {
     float br2 = displayBrightness();
-    float wx4 = (w.wind.dx == 0 && w.wind.dy == 0) ? 0.6f : (float)w.wind.dx;
-    float wy4 = (float)w.wind.dy + 0.55f;          // everything settles
-    float drift = 0.9f + 0.45f * (float)w.wind.strength;
-    uint32_t lh = hash3((uint32_t)(x - (int)(animT * wx4 * drift)),
-                        (uint32_t)(y - (int)(animT * wy4 * drift)),
+    const auto& motion=visualMotionAt(w,visualT);
+    uint32_t lh = hash3((uint32_t)(int64_t(x)-int64_t(motion.leafX)),
+                        (uint32_t)(int64_t(y)-int64_t(motion.leafY)),
                         w.worldSeed ^ (season == AUTUMN ? 0x1EAFu : 0xB1055u));
     if ((lh % (season == AUTUMN ? 300u : 420u)) == 0u) {
       float flutter = 0.55f + 0.45f * std::sin(animT * 3.1f + (float)(lh & 31u));

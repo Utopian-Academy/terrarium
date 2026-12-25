@@ -880,6 +880,9 @@ int main(int argc, char** argv) {
   bool greyProbe = false;
   float animT = 12.0f;
   bool island = false;
+  bool watersheds = false;
+  bool microclimates = false;
+  std::string climateMap;
 
   auto need = [&](int& i) -> std::string {
     return (i + 1 < argc) ? std::string(argv[++i]) : std::string();
@@ -895,6 +898,14 @@ int main(int argc, char** argv) {
     else if (a == "--biomes") biomesArg = need(i);
     else if (a == "--seasons") seasonsArg = need(i);
     else if (a == "--island") island = true;
+    else if (a == "--watersheds") watersheds = true;
+    else if (a == "--microclimates") microclimates = true;
+    else if (a == "--climate-map") {
+      climateMap=need(i); microclimates=true;
+      if(climateMap!="soil" && climateMap!="rain" && climateMap!="temperature"){
+        std::fprintf(stderr,"climate map must be soil, rain, or temperature\n");return 2;
+      }
+    }
     else if (a == "--dark") darkProbe = std::atoi(need(i).c_str());
     else if (a == "--grey") { greyProbe = true; darkProbe = 255; }
     else if (a == "--selftest")
@@ -960,6 +971,8 @@ int main(int argc, char** argv) {
       Rng rng(1234u + (uint32_t)biomes[bi] * 77u);
       World world;
       world.island = island;
+      world.watersheds = watersheds;
+      world.microclimates = microclimates;
       seedWorld(world, rng, (Biome)biomes[bi]);
 
       int tick = (forceTick >= 0) ? forceTick : tickInSeason(seasons[si], 0.55f);
@@ -976,6 +989,18 @@ int main(int argc, char** argv) {
       for (int y = 0; y < cellH; ++y) {
         for (int x = 0; x < cellW; ++x) {
           PixelviewRGB c = pixelviewCellColor(world, cx0 + x, cy0 + y, tick, animT);
+          int wx=cx0+x,wy=cy0+y;
+          if(!climateMap.empty()&&world.climate.valid()&&!world.water[wy][wx]){
+            if(climateMap=="soil"){
+              int m=world.moist[wy][wx];c={uint8_t(180-m*150/255),uint8_t(90+m*110/255),uint8_t(40+m*180/255)};
+            } else if(climateMap=="rain"){
+              int v=world.climate.rain[0][wy*W+wx]; // west-to-east diagnostic
+              c={uint8_t(110-v),uint8_t(110+v/2),uint8_t(110+v)};
+            } else if(climateMap=="temperature"){
+              int t=terrarium::microclimate::thermalOffset(world.height[wy][wx]);
+              c={uint8_t(120+t*18),uint8_t(120+t*4),uint8_t(120-t*18)};
+            }
+          }
           for (int sy = 0; sy < scale; ++sy)
             for (int sx = 0; sx < scale; ++sx)
               sheet.set(ox + x * scale + sx, oy + y * scale + sy, c.r, c.g, c.b);
