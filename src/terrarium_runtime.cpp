@@ -561,9 +561,9 @@ void updateAndRender(RuntimeResources& resources, LoopState& loop, World& world,
   if (g_patchDirty) {
     static uint32_t lastPatchSaveMs = 0;
     if (nowMs - lastPatchSaveMs > 1500) {
-      savePatch(options.patchPath, loop.rootKey, (int)loop.scaleType);
+      if(savePatch(options.patchPath, loop.rootKey, (int)loop.scaleType))
+        g_patchDirty = false;
       lastPatchSaveMs = nowMs;
-      g_patchDirty = false;
     }
   }
 
@@ -631,6 +631,7 @@ int runTerrarium(int argc, char** argv) {
     updateAndRender(resources, loop, world, rng, options, options.uiLang);
   }
 
-  savePatch(options.patchPath, loop.rootKey, (int)loop.scaleType);
+  if(!savePatch(options.patchPath, loop.rootKey, (int)loop.scaleType))
+    std::fprintf(stderr,"Could not save Terrarium patch: %s\n",options.patchPath.c_str());
   return 0;
 }

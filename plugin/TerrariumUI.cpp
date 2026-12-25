@@ -31,20 +31,12 @@ protected:
 
   void uiIdle() override {
     // Repaint only when the sim actually ticked (tps is 1..30, not 60fps).
-    if (g_terrariumView.dirty.load(std::memory_order_acquire)) repaint();
+    if (g_terrariumView.sequence.load(std::memory_order_acquire)!=seen_) repaint();
   }
 
   void onDisplay() override {
-    // Grab the latest frame, if any.
-    {
-      std::lock_guard<std::mutex> lk(g_terrariumView.mutex);
-      if (g_terrariumView.pixels.size() == local_.size()) {
-        std::memcpy(local_.data(), g_terrariumView.pixels.data(),
-                    local_.size() * sizeof(uint32_t));
-      }
-      g_terrariumView.dirty.store(false, std::memory_order_release);
-    }
-
+    // Grab a complete new generation; initial texture is allocated once.
+    const bool changed=g_terrariumView.copyIfNew(local_,seen_);
     if (tex_ == 0) {
       glGenTextures(1, &tex_);
       glBindTexture(GL_TEXTURE_2D, tex_);
@@ -53,12 +45,17 @@ protected:
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+      glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+      glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,W,H,0,GL_RGBA,
+                   GL_UNSIGNED_BYTE,local_.data());
     } else {
       glBindTexture(GL_TEXTURE_2D, tex_);
+      if(changed){
+        glPixelStorei(GL_UNPACK_ALIGNMENT,4);
+        glTexSubImage2D(GL_TEXTURE_2D,0,0,0,W,H,GL_RGBA,
+                        GL_UNSIGNED_BYTE,local_.data());
+      }
     }
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA,
-                 GL_UNSIGNED_BYTE, local_.data());
 
     const float uiW = (float)getWidth();
     const float uiH = (float)getHeight();
@@ -76,6 +73,7 @@ protected:
 
 private:
   GLuint tex_ = 0;
+  uint32_t seen_ = 0;
   std::vector<uint32_t> local_;
 
   DISTRHO_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TerrariumUI)

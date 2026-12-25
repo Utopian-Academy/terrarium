@@ -1,5 +1,11 @@
 # Terrarium changes
 
+## Unreleased — patch, MIDI and editor reliability
+
+Atomic v1 patch saves and invalid-field rejection, clock-reset MIDI gate repair,
+all nine distinct biome telemetry values and a nonblocking editor frame bridge.
+See [tests and remaining host limits](docs/PLUGIN_HARDENING.md).
+
 ## 2026-08-05 — a kinder palette, a sky to fly through, and softer crossings
 
 ### The rivers were running whitewater (bug)

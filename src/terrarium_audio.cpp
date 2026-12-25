@@ -265,6 +265,18 @@ void synthTickMusic(SynthOut& synth, const World& world, Rng& r, int tick,
                     const std::vector<MidiParam>& params)
 {
   if (!audioActive(synth)) return;
+  // A reseed or the long-running vat clock wrap resets local scheduling.
+  // Drain the old gates first, preserving MIDI channel/note ownership.
+  static int previousTick=-1;
+  const bool resetClock=previousTick>=0 && tick<previousTick;
+  previousTick=tick;
+  if(resetClock){
+    for(int ch=0;ch<16;++ch) if(g_activeNotes[ch].on){
+      synth.noteOff(ch,g_activeNotes[ch].note,0);
+      g_activeNotes[ch]=ActiveNote{};
+    }
+    heldNote=heldNote2=heldNote3=-1;
+  }
   // Always service scheduled note-offs first (prevents stuck/overlong notes)
   serviceScheduledNoteOffs(synth, tick);
 
@@ -316,6 +328,7 @@ void synthTickMusic(SynthOut& synth, const World& world, Rng& r, int tick,
 // while still allowing an explicit override via MIDI param "Instr" (0..1).
   static int currentProgram = -1;
   static int nextAutoChangeTick = 0;
+  if(resetClock)nextAutoChangeTick=tick;
 
   auto chooseFromPaletteGlobal = [&](float x01)->int {
     // Full GM program range 0..127 so you can access *all* instruments in your SF2.
@@ -385,6 +398,7 @@ static int nextTick = 0;
 static float center = 62.0f;
 static int lastHeld1 = -1;
 static int holdUntil1 = 0, holdUntil2 = 0;
+if(resetClock){nextTick=tick;holdUntil1=holdUntil2=tick;lastHeld1=-1;}
 
 // Grab modulation params (already 0..1 and weight-scaled in the UI loop).
   float water01 = getMidiParam01(params, MIDI_PARAM_WATER, 0.0f);
@@ -483,9 +497,10 @@ if (autoScale01 > 0.01f){
 }
 
 
-// Release held notes when their hold time expires.
-if (heldNote >= 0 && tick >= holdUntil1) { synth.noteOff(0, heldNote, 0); heldNote = -1; }
-if (heldNote2>= 0 && tick >= holdUntil2) { synth.noteOff(0, heldNote2,0); heldNote2= -1; }
+// These are composition markers, not MIDI note ownership. The gate
+// scheduler owns actual channel note-offs, including replacement by events.
+if (heldNote >= 0 && tick >= holdUntil1) heldNote = -1;
+if (heldNote2>= 0 && tick >= holdUntil2) heldNote2 = -1;
 
 // Not time to trigger a new note yet.
 // --- Micro-events: trigger notes on agent steps so sound matches motion ---
@@ -571,6 +586,7 @@ float activity = std::clamp(0.45f*wind01 + 0.45f*rain01 + 0.30f*fauna01 - 0.20f*
 //   ALIEN   : uncanny cycles (odd subdivisions, rare “broken” meters)
 static int phraseLen = 6;
 static int phrasePos = 0;
+if(resetClock)phrasePos=0;
 static int pat[8] = { 18, 18, 24, 12, 18, 24, 12, 30 };
 
 auto regenPattern = [&](){
