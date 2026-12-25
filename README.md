@@ -65,3 +65,12 @@ or endorsed by any of them.*
 
 SoundFont files are **not** distributed with this repository; supply your
 own and check their individual licenses.
+
+### Experimental watershed worlds
+
+Opt in with `--watersheds` on desktop or pico: terrain-aware tributaries,
+headwater springs and small drainage basins. See [watershed generation and
+validation](docs/WATERSHEDS.md); existing worlds are unchanged by default.
+
+`--microclimates` independently adds local soil and wind-aware rain shadows;
+see [terrain microclimates](docs/MICROCLIMATES.md) for diagnostics and limitations.

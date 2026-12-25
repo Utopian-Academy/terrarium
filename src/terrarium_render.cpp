@@ -127,6 +127,7 @@ void render(SDL_Renderer* renderer, const Layout& layout, World& world,
   static SDL_Texture* worldCache = nullptr;
   static int cacheW = -1, cacheH = -1;
   static int lastTick = -1, lastCamX = -1, lastCamY = -1, lastZoom = -1;
+  static uint32_t lastSeed=0;
 
   const bool canTarget = SDL_RenderTargetSupported(renderer) == SDL_TRUE;
   if (canTarget) {
@@ -143,7 +144,7 @@ void render(SDL_Renderer* renderer, const Layout& layout, World& world,
   }
 
   if (canTarget && worldCache) {
-    const bool dirty = tick != lastTick || g_camX != lastCamX ||
+    const bool dirty = tick != lastTick || world.worldSeed != lastSeed || g_camX != lastCamX ||
                        g_camY != lastCamY || g_zoom != lastZoom ||
                        !g_ripples.empty();
     if (dirty) {
@@ -153,6 +154,7 @@ void render(SDL_Renderer* renderer, const Layout& layout, World& world,
       renderWorldPass(renderer, layout, world, worldGlyphs, tick, frame);
       SDL_SetRenderTarget(renderer, nullptr);
       lastTick = tick;
+      lastSeed = world.worldSeed;
       lastCamX = g_camX;
       lastCamY = g_camY;
       lastZoom = g_zoom;

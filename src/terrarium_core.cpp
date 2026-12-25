@@ -1,4 +1,5 @@
 #include "terrarium_core.hpp"
+#include "terrarium_watershed.hpp"
 
 #include <ctime>
 
@@ -553,10 +554,13 @@ void updateModPool(World& w, int tick, int viewW, int viewH){
   int sx = std::max(1, (x1-x0)/64);
   int sy = std::max(1, (y1-y0)/36);
   int samp=0;
+  uint64_t soilSum=0; int soilCells=0;
+  const bool climateActive=w.microclimates && w.climate.valid();
   for(int y=y0; y<y1; y+=sy){
     for(int x=x0; x<x1; x+=sx){
       ++samp;
       if (w.water[y][x]>0) ++waterC;
+      else if (climateActive) { soilSum+=w.moist[y][x]; ++soilCells; }
       if (isEdiblePlant(w.terrain[y][x])) ++plantC;
       if (w.overlay[y][x] != ' ') ++overC;
     }
@@ -810,7 +814,15 @@ for(int i=0;i<15;++i) g_modVal[35+i]=clamp01f(odd[i]);
                      : 0.f;
 }
 
+// Two appended sources; neutral when the experimental climate is off.
+g_modVal[70] = soilCells ? clamp01f(float(soilSum)/(120.f*soilCells)) : 0.5f;
+int climateDir=terrarium::microclimate::direction(w.wind.dx,w.wind.dy);
+g_modVal[71] = climateActive && climateDir>=0
+    ? clamp01f(w.climate.shadow[climateDir] * 2.f * w.weather.rainStrength *
+               float(w.wind.strength)/MAX_WIND) : 0.f;
+
 for(int i=0;i<MOD_N;++i){
+  if(i>=70 && !climateActive){g_modVal[i]=0.f;prev[i]=0.f;continue;}
   float v = g_modVal[i]*2.0f - 1.0f;      // 0..1 -> -1..+1
   float dv = v - prev[i];
   prev[i] = v;
@@ -1460,6 +1472,109 @@ static void seedCity(World& w, Rng& r) {
   w.ventX = -1; w.ventY = -1; w.eruptEnd = 0;
 }
 
+// Seed a watershed once, before vegetation. Preserve the existing water
+// homeostat, groundwater and sinks during the simulation, rather than
+// recomputing routing every tick. Island shaping runs later and overwrites
+// height/coastline, so it deliberately stays on the original generator.
+static bool canSeedWatersheds(const World& w) {
+  return w.watersheds && !w.island && w.biome != CITY &&
+         w.biome != OCEAN && w.biome != SKY;
+}
+
+static void seedWatershedRivers(World& w) {
+  using namespace terrarium::watershed;
+  const int n=W*H;
+  std::vector<uint8_t> height; height.reserve(n);
+  for (const auto& row:w.height) height.insert(height.end(), row.begin(), row.end());
+  const uint32_t salt=hash3(w.worldSeed,0x57a873d1u,0xbd792a11u);
+  Drainage g=solve(height,W,H,salt);
+  // Drier biomes have fewer perennial headwaters; lush ones have more.
+  int scale=220;
+  if (w.biome==DESERT) scale=65;
+  else if (w.biome==ALIEN) scale=150;
+  else if (w.biome==ALPINE || w.biome==TROPICAL) scale=280;
+  const int footprintDivisor=w.biome==DESERT?150:(w.biome==ALIEN?75:42);
+  uint32_t threshold=channelThreshold(g,uint32_t(std::max(12,n/scale)),size_t(n/footprintDivisor));
+  std::vector<uint8_t> channel(n,0), hasTributary(n,0);
+  std::vector<int> distance(n,0);
+  for (int i:g.order) {
+    int p=g.parent[i];
+    if (p>=0) distance[i]=distance[p]+1;
+    if (g.area[i]<threshold) continue;
+    channel[i]=1;
+    if (p>=0) hasTributary[p]=1;
+    int x=i%W, y=i/W;
+    // Do not dredge the pre-existing tropical open water or pond bottoms.
+    if (w.water[y][x]>=5) continue;
+    int cut=std::min(7,3+int(g.area[i]/threshold));
+    w.height[y][x]=uint8_t(std::max(0,int(w.height[y][x])-cut));
+    int depth=std::min(7,2+int(g.spill[i]-height[i])/10);
+    w.water[y][x]=uint8_t(std::max(int(w.water[y][x]),depth));
+    w.terrain[y][x]='.';
+  }
+
+  // Modest connected spill basins along the drainage network seed lakes,
+  // not arbitrary circular puddles. Never flood the entire map: skip a
+  // basin if it doesn't fit the remaining footprint; retain existing ponds.
+  std::vector<uint8_t> seen(n,0);
+  size_t lakeBudget=size_t(n/(w.biome==DESERT?220:65));
+  constexpr int DX[4]={1,0,-1,0}, DY[4]={0,1,0,-1};
+  for (int root=0; root<n && lakeBudget>0; ++root) {
+    if (seen[root] || int(g.spill[root])-height[root]<14) continue;
+    std::vector<int> basin{root}; seen[root]=1;
+    bool reachesChannel=false;
+    for (size_t k=0;k<basin.size();++k) {
+      int i=basin[k], x=i%W, y=i/W;
+      reachesChannel|=channel[i]!=0;
+      for(int d=0;d<4;++d) {
+        int nx=x+DX[d],ny=y+DY[d];
+        if (!inBounds(nx,ny)) continue;
+        int j=ny*W+nx;
+        if (seen[j] || g.spill[j]!=g.spill[root] || int(g.spill[j])-height[j]<14) continue;
+        seen[j]=1; basin.push_back(j);
+      }
+    }
+    if (!reachesChannel || basin.size()>lakeBudget) continue;
+    lakeBudget-=basin.size();
+    for(int i:basin) {
+      int x=i%W, y=i/W;
+      if(w.water[y][x]>=5) continue;
+      int depth=std::clamp((int(g.spill[i])-height[i]+9)/10,2,7);
+      w.water[y][x]=uint8_t(std::max(int(w.water[y][x]),depth));
+      w.terrain[y][x]='.';
+    }
+  }
+
+  // Feed upstream branches through the original, throttled persistent
+  // spring mechanism. Favor long headwaters across different parts of the
+  // map, not many adjacent springs on one twig of a tree.
+  std::vector<int> heads;
+  for(int i:g.order) {
+    int x=i%W,y=i/W;
+    if(channel[i] && !hasTributary[i] && distance[i]>=5 &&
+       x>=2 && x<W-2 && y>=2 && y<H-2 && w.water[y][x]<5) heads.push_back(i);
+  }
+  std::sort(heads.begin(), heads.end(), [&](int a,int b) {
+    return distance[a]==distance[b] ? a<b : distance[a]>distance[b];
+  });
+  const int budget=w.biome==DESERT?2:6;
+  int added=0;
+  const int spacing=std::max(4,std::min(W,H)/9);
+  for(int i:heads) {
+    if(added>=budget) break;
+    int x=i%W,y=i/W;
+    bool near=false;
+    for(const auto& p:w.springs) {
+      int dx=p.first-x,dy=p.second-y;
+      if(dx*dx+dy*dy<spacing*spacing) { near=true; break; }
+    }
+    if(near) continue;
+    w.springs.emplace_back(x,y);
+    w.water[y][x]=std::max<uint8_t>(w.water[y][x],3);
+    ++added;
+  }
+}
+
 void seedWorld(World& w, Rng& r, Biome biome) {
   
   w.worldSeed = r.u32();
@@ -1480,8 +1595,11 @@ w.biome = biome;
   w.height.assign(H, std::vector<uint8_t>(W, 0));
   w.moist.assign(H, std::vector<uint8_t>(W, 0));
   w.springs.clear();
+  w.climate.clear();
 
   w.wind = Wind{0,0,0};
+  w.visualMotion=VisualMotion{};
+  w.glyphDriftX=w.glyphDriftY=0;
   w.weather = Weather{};
   w.clouds = Clouds{};
   initClouds(w.clouds, r, biome);
@@ -1653,7 +1771,9 @@ w.biome = biome;
   // opposite one, with a monotonic downhill height ramp so gravity carries
   // the flow ACROSS the world — in from offscreen at the headwater (a
   // persistent edge spring), out to offscreen at the mouth (edge drain).
-  {
+  if (canSeedWatersheds(w)) {
+    seedWatershedRivers(w);
+  } else {
     int riverCount = 0;
     switch (biome) {
       case MEADOW: case ALPINE: case TROPICAL: riverCount = 1 + (r.oneIn(2) ? 1 : 0); break;
@@ -1965,6 +2085,16 @@ for (int y=0;y<H;++y) for (int x=0;x<W;++x) {
       w.ventX = vx; w.ventY = vy;
     }
   }
+  if(w.microclimates && w.biome!=CITY && w.biome!=SKY && w.biome!=OCEAN){
+    w.climate=terrarium::microclimate::build(w.height,w.water,W,H);
+    // Independent seed-derived prevailing wind only establishes initial soil.
+    // The live simulation uses its actual wind for rainfall.
+    int d=int(hash3(w.worldSeed,0x4d494352u,0x434c494du)&7u);
+    for(int y=0;y<H;++y)for(int x=0;x<W;++x)if(!w.water[y][x]){
+      int wet=int(w.moist[y][x])+int(w.climate.rain[d][y*W+x])/2;
+      w.moist[y][x]=uint8_t(std::clamp(wet,0,255));
+    }
+  }
 }
 
 // ---------------- Water flow ----------------
@@ -2077,11 +2207,19 @@ static void stepWater(World& w, Rng& r) {
     if (w.biome==TROPICAL) rainTileMul = 1.05f;
     if (w.biome==DESERT) rainTileMul = 0.08f;
     int hits = (int)std::max(0.0f, hitsBase * rainTileMul);
+    const bool climateActive=w.microclimates && w.climate.valid();
+    const int dir=terrarium::microclimate::direction(w.wind.dx,w.wind.dy);
     for (int i=0; i<hits; ++i) {
       int x=r.i(0,W-1), y=r.i(0,H-1);
+      int rainChance=128;
+      if(climateActive){
+        rainChance+=terrarium::microclimate::exposure(w.climate,dir,y*W+x,w.wind.strength);
+        if(next[y][x]==0 && r.i(0,255)<rainChance)
+          w.moist[y][x]=uint8_t(std::min(255,int(w.moist[y][x])+8));
+      }
       int wetN = countNeighborsWater(next, x, y);
       if (wetN == 0 && !r.oneIn(7)) continue;
-      if (next[y][x] < 7 && r.oneIn(2)) next[y][x]++;
+      if (next[y][x] < 7 && (climateActive ? r.i(0,255)<rainChance : r.oneIn(2))) next[y][x]++;
     }
   }
 
@@ -2091,7 +2229,11 @@ static void stepWater(World& w, Rng& r) {
     int x=r.i(0,W-1), y=r.i(0,H-1);
     uint8_t &m = w.moist[y][x];
     if (m==0) continue;
-    if (r.oneIn(10)) m--; // very gentle
+    // Cooler high relief dries more slowly; bounded thermal offset.
+    int denom=10;
+    if(w.microclimates && w.climate.valid())
+      denom-=terrarium::microclimate::thermalOffset(w.height[y][x])/2;
+    if (r.oneIn(denom)) m--; // very gentle
   }
 
 for (int k=0; k<moves; ++k) {
@@ -2204,7 +2346,10 @@ static void waterSinks(World& w, Rng& r, Season s) {
     }
 
     // Evaporation.
-    if (r.u01() < evap*retain) {
+    float localEvap=evap;
+    if(w.microclimates && w.climate.valid())
+      localEvap*=1.f+0.025f*terrarium::microclimate::thermalOffset(alt);
+    if (r.u01() < localEvap*retain) {
       d--; 
       int mm = (int)w.moist[y][x] + 6;
       if (mm > 255) mm = 255;
@@ -2414,6 +2559,8 @@ static void stepTerrain(World& w, Rng& r, Season s, int tick) {
       int fert = wet*3 + g + tg + flo + fern;
       float p = 0.0032f * fert * w.bw.growRate * springBoost * rainBoost * altGrow / winterSlow;
       if (w.biome==TROPICAL) p *= 1.25f;
+      if(w.microclimates && w.climate.valid())
+        p *= 0.65f+0.70f*(float(w.moist[y][x])/255.f);
       if (fert>0 && r.u01() < p) next[y][x] = ',';
       if (wet>0 && r.u01() < 0.05f * w.bw.reedChance * rainBoost / winterSlow) next[y][x] = ':';
       // (disabled) rockification over time tended to turn the whole world into cliffs.
@@ -3158,6 +3305,8 @@ void step(World& w, Rng& r, std::string& banner, int tick) {
   evolveClouds(w.clouds, r, w.wind, w.weather, tick);
   updateWeather(w, r, tick);
   updateWind(w, r, tick);
+  w.glyphDriftX+=w.wind.dx;
+  w.glyphDriftY+=w.wind.dy;
 
   if (w.weather.state == STORM && r.oneIn(35)) lightning(w, r, banner);
   maybeChaos(w, r, banner, s);

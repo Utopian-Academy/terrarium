@@ -1,4 +1,5 @@
 #pragma once
+#include "terrarium_microclimate.hpp"
 
 // terrarium_0.42_cloudfix.cpp
 // SDL2 ASCII-glyph terrarium with: seasons, wind, water depth (DF-ish), vivid palette,
@@ -316,12 +317,29 @@ struct Clouds {
   Clouds() : field(CW * CH, 0) {}
 };
 
+// Per-world visual transport. Render times are independent of simulation
+// ticks (pico wall clock vs plugin sample-derived time); integrate distance
+// from frame deltas, never absolute time multiplied by current wind.
+struct VisualMotion {
+  bool initialized=false;
+  double last=0.0, seconds=0.0, cloudDistance=0.0, streakDistance=0.0;
+  double leafX=0.0, leafY=0.0;
+  float heading=0.f, strength=0.f, length=.55f, rain=0.f;
+  float headingCos=1.f,headingSin=0.f,waveTime=0.f,waveCos=1.f,waveSin=0.f,crossCos=1.f,crossSin=0.f;
+  uint64_t revision=0;
+};
+
 struct World {
   uint32_t worldSeed = 0xC0FFEEu;
   // Island mode (world-shaper, works with any biome): radial height
   // falloff into a surrounding ocean ring; map edges act as open sea.
   // Set once before the first seedWorld — persists across reseeds.
   bool island = false;
+  // Experimental drainage-tree worldgen, opt-in at seed time only.
+  bool watersheds = false;
+  // Terrain climate maps allocated only in explicit opt-in worlds.
+  bool microclimates = false;
+  terrarium::microclimate::Climate climate;
   // Volcano (1-in-3 volcanic islands): crater vent position, and the tick
   // the current eruption ends (0 = dormant).
   int ventX = -1, ventY = -1;
@@ -332,6 +350,8 @@ struct World {
   std::vector<std::vector<uint8_t>> height;
   Grid overlay;
   Wind wind;
+  mutable VisualMotion visualMotion; // presentation-only, no simulation RNG
+  int64_t glyphDriftX=0,glyphDriftY=0; // integrate shallow water pattern by tick
   Weather weather;
   Clouds clouds;
   float cloudOpacity = 1.0f;
@@ -348,6 +368,67 @@ struct World {
   std::vector<std::pair<int,int>> springs;
   std::vector<Agent> agents;
 };
+
+inline void updateVisualBasis(VisualMotion& m){
+  m.headingCos=std::cos(m.heading);m.headingSin=std::sin(m.heading);
+  m.waveTime=float(std::fmod(m.seconds,6283.185307179586));
+  float angle=m.heading+.5f*std::sin(m.waveTime*.009f);
+  m.waveCos=std::cos(angle);m.waveSin=std::sin(angle);
+  m.crossCos=std::cos(angle+.42f);m.crossSin=std::sin(angle+.42f);
+}
+inline const VisualMotion& visualMotionAt(const World& w,double time) {
+  auto& m=w.visualMotion;
+  constexpr double tau=6.2831853071795864769;
+  if(!std::isfinite(time))return m;
+  if(m.initialized && m.last==time)return m; // once per frame, not per pixel
+  const bool calm=w.wind.dx==0&&w.wind.dy==0;
+  float targetHeading=calm?m.heading:std::atan2(float(w.wind.dy),float(w.wind.dx));
+  float targetLength=calm?.55f:std::sqrt(float(w.wind.dx*w.wind.dx+w.wind.dy*w.wind.dy));
+  float targetStrength=float(std::clamp(w.wind.strength,0,MAX_WIND));
+  float targetRain=std::clamp(w.weather.rainStrength,0.f,1.f);
+  if(!m.initialized){
+    m.initialized=true;m.last=time;m.seconds=std::max(0.0,time);
+    m.heading=targetHeading;m.length=targetLength;m.strength=targetStrength;m.rain=targetRain;
+    updateVisualBasis(m);++m.revision;return m;
+  }
+  // Pauses, dropped frames, SDL clock rollover and simulation wrap: preserve
+  // the current visual position instead of traversing a whole day in one frame.
+  const double dt=std::clamp(time-m.last,0.0,.25);
+  m.last=time;
+  if(dt==0.0)return m;
+  float fdt=float(dt), blend=1.f-std::exp(-fdt/2.f);
+  float turn=float(std::remainder(double(targetHeading-m.heading),tau));
+  // 0.11 rad/s bounds displacement at the edge of a 200-cell wall.
+  m.heading=float(std::remainder(double(m.heading+std::clamp(turn,-.11f*fdt,.11f*fdt)),tau));
+  m.strength+=(targetStrength-m.strength)*blend;
+  m.length+=(targetLength-m.length)*blend;
+  m.rain+=(targetRain-m.rain)*blend;
+  m.seconds+=dt;
+  updateVisualBasis(m);
+  m.cloudDistance+=dt*2.4*(.85+.35*m.strength)*m.length/(1.+.45*m.strength);
+  m.streakDistance+=dt*5.5*(.6+.5*m.strength);
+  float drift=.9f+.45f*m.strength;
+  m.leafX+=dt*m.headingCos*m.length*drift;
+  m.leafY+=dt*(m.headingSin*m.length+.55)*drift;
+  ++m.revision;
+  return m;
+}
+
+// Cloud texture is periodic, so interpolation across its last/first cells
+// is seamless on both desktop and one-pixel LED renderers.
+inline uint8_t sampleCloudCell(const Clouds& clouds,int x,int y){
+  float fx=float(x)/float(W)*CW+clouds.offX;
+  float fy=float(y)/float(H)*CH+clouds.offY;
+  float bx=std::floor(fx),by=std::floor(fy);
+  int x0=int(bx)%CW,y0=int(by)%CH;
+  if(x0<0)x0+=CW;
+  if(y0<0)y0+=CH;
+  int x1=(x0+1)%CW,y1=(y0+1)%CH;
+  float tx=fx-bx,ty=fy-by;
+  int a=clouds.field[y0*CW+x0],b=clouds.field[y0*CW+x1];
+  int c=clouds.field[y1*CW+x0],d=clouds.field[y1*CW+x1];
+  return uint8_t(std::clamp((a+(b-a)*tx)*(1.f-ty)+(c+(d-c)*tx)*ty,0.f,255.f)+.5f);
+}
 
 // Open water at the map edge: island mode rings the world with sea, and the
 // OCEAN biome IS sea. Both want the edges topped up and the offshore cast
@@ -395,7 +476,7 @@ inline int g_camY = 0;
 inline std::vector<Ripple> g_ripples;
 inline AleaWeights g_alea;
 
-static constexpr int MOD_N = 70;
+static constexpr int MOD_N = 72;
 inline const char* g_modName[MOD_N] = {
   "water_view", "plants_view", "overlay_view", "agents_view", "agent_speed",
   "stress_mean", "stress_hi", "panic_count", "hunger_mean", "thirst_mean",
@@ -416,7 +497,9 @@ inline const char* g_modName[MOD_N] = {
   "city_built", "city_skyline", "city_neon", "city_streets", "city_rush",
   "harbour_boats", "open_water", "reef", "apparition", "biolum",
   // The sky. Appended, never inserted.
-  "sky_traffic", "sky_wonder"
+  "sky_traffic", "sky_wonder",
+  // Local soil and active rain-shadow dynamics: append-only.
+  "soil_moisture", "rain_shadow"
 };
 inline float g_modVal[MOD_N] = {0};
 

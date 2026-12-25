@@ -14,6 +14,8 @@ struct CliOptions {
   bool wantSynth = false;
   bool wantMidi = false;
   bool printVersion = false;
+  bool watersheds = false;
+  bool microclimates = false;
   bool kiosk = false;  // start straight into the world, no menu
   int microFont = 8;   // world glyph size: 8 = full, 4 or 2 = micro marks
   int startTps = DEFAULT_TPS;
@@ -85,7 +87,10 @@ struct SdlSession {
 Biome parseBiomeName(const std::string& value) {
   for (int i = 0; i < BIOME_COUNT; ++i)
     if (value == biomeName((Biome)i)) return (Biome)i;
-  return MEADOW;
+  std::fprintf(stderr,"unknown biome '%s'. known:",value.c_str());
+  for(int i=0;i<BIOME_COUNT;++i)std::fprintf(stderr," %s",biomeName((Biome)i));
+  std::fprintf(stderr,"\n");
+  std::exit(2);
 }
 
 UiLang parseUiLanguage(const std::string& value) {
@@ -101,6 +106,10 @@ CliOptions parseCliOptions(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     if (std::strcmp(argv[i], "--biome") == 0 && i + 1 < argc) {
       options.biome = parseBiomeName(argv[++i]);
+    } else if (std::strcmp(argv[i], "--watersheds") == 0) {
+      options.watersheds = true;
+    } else if (std::strcmp(argv[i], "--microclimates") == 0) {
+      options.microclimates = true;
     } else if (std::strcmp(argv[i], "--windowed") == 0) {
       options.startFullscreen = false;
     } else if (std::strcmp(argv[i], "--fullscreen") == 0) {
@@ -210,6 +219,8 @@ void initializeSimulation(const CliOptions& options, RuntimeResources& resources
                           uint32_t& seed, Rng& rng, World& world) {
   seed = makeSeed();
   rng = Rng(seed);
+  world.watersheds = options.watersheds;
+  world.microclimates = options.microclimates;
   seedWorld(world, rng, options.biome);
 
   if (resources.midi.open(0)) {
@@ -561,9 +572,9 @@ void updateAndRender(RuntimeResources& resources, LoopState& loop, World& world,
   if (g_patchDirty) {
     static uint32_t lastPatchSaveMs = 0;
     if (nowMs - lastPatchSaveMs > 1500) {
-      savePatch(options.patchPath, loop.rootKey, (int)loop.scaleType);
+      if(savePatch(options.patchPath, loop.rootKey, (int)loop.scaleType))
+        g_patchDirty = false;
       lastPatchSaveMs = nowMs;
-      g_patchDirty = false;
     }
   }
 
@@ -631,6 +642,7 @@ int runTerrarium(int argc, char** argv) {
     updateAndRender(resources, loop, world, rng, options, options.uiLang);
   }
 
-  savePatch(options.patchPath, loop.rootKey, (int)loop.scaleType);
+  if(!savePatch(options.patchPath, loop.rootKey, (int)loop.scaleType))
+    std::fprintf(stderr,"Could not save Terrarium patch: %s\n",options.patchPath.c_str());
   return 0;
 }

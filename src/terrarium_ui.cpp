@@ -59,6 +59,8 @@ const char* menuBiomeName(Biome biome) {
       return "CITY";
     case OCEAN:
       return "OCEAN";
+    case SKY:
+      return "SKY";
   }
   return "?";
 }
