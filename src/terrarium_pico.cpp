@@ -44,6 +44,7 @@ struct PicoOptions {
   int tps = 60;
   bool fullscreen = false;
   bool circle = false;  // mask to the inscribed circle (round LED panels)
+  bool watersheds = false;
   bool island = false;  // radial island worldgen with an ocean ring
   int driftMin = 0;     // voyage mode: pan to a new biome every N minutes
   uint32_t seed = 0;    // 0 = time-based
@@ -94,6 +95,8 @@ PicoOptions parseArgs(int argc, char** argv) {
       o.fullscreen = true;
     } else if (a == "--circle") {
       o.circle = true;
+    } else if (a == "--watersheds") {
+      o.watersheds = true;
     } else if (a == "--island") {
       o.island = true;
     } else if (a == "--drift") {
@@ -224,6 +227,7 @@ int main(int argc, char** argv) {
   Rng rng(seed);
   World world;
   world.island = opt.island;
+  world.watersheds = opt.watersheds;
   seedWorld(world, rng, opt.biome);
 
   bool running = true, paused = false, dirty = true;
@@ -345,6 +349,7 @@ int main(int argc, char** argv) {
       } while (stops[pick].b == world.biome && stops[pick].isl == world.island);
       nextWorld = World{};
       nextWorld.island = stops[pick].isl;
+      nextWorld.watersheds = opt.watersheds;
       rng = Rng(++seed);
       seedWorld(nextWorld, rng, stops[pick].b);
       nextTick = 0;

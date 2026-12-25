@@ -1,5 +1,11 @@
 # Terrarium changes
 
+## Unreleased — experimental catchments
+
+Opt-in drainage-connected river seeding for six land biomes; all legacy worlds
+and modulation IDs remain unchanged by default. Added headless oracle and
+world-seed regression, contact sheet option and [scope/limitations](docs/WATERSHEDS.md).
+
 ## 2026-08-05 — a kinder palette, a sky to fly through, and softer crossings
 
 ### The rivers were running whitewater (bug)
