@@ -1,4 +1,5 @@
 #pragma once
+#include "terrarium_microclimate.hpp"
 
 // terrarium_0.42_cloudfix.cpp
 // SDL2 ASCII-glyph terrarium with: seasons, wind, water depth (DF-ish), vivid palette,
@@ -324,6 +325,9 @@ struct World {
   bool island = false;
   // Experimental drainage-tree worldgen, opt-in at seed time only.
   bool watersheds = false;
+  // Terrain climate maps allocated only in explicit opt-in worlds.
+  bool microclimates = false;
+  terrarium::microclimate::Climate climate;
   // Volcano (1-in-3 volcanic islands): crater vent position, and the tick
   // the current eruption ends (0 = dormant).
   int ventX = -1, ventY = -1;
@@ -397,7 +401,7 @@ inline int g_camY = 0;
 inline std::vector<Ripple> g_ripples;
 inline AleaWeights g_alea;
 
-static constexpr int MOD_N = 70;
+static constexpr int MOD_N = 72;
 inline const char* g_modName[MOD_N] = {
   "water_view", "plants_view", "overlay_view", "agents_view", "agent_speed",
   "stress_mean", "stress_hi", "panic_count", "hunger_mean", "thirst_mean",
@@ -418,7 +422,9 @@ inline const char* g_modName[MOD_N] = {
   "city_built", "city_skyline", "city_neon", "city_streets", "city_rush",
   "harbour_boats", "open_water", "reef", "apparition", "biolum",
   // The sky. Appended, never inserted.
-  "sky_traffic", "sky_wonder"
+  "sky_traffic", "sky_wonder",
+  // Local soil and active rain-shadow dynamics: append-only.
+  "soil_moisture", "rain_shadow"
 };
 inline float g_modVal[MOD_N] = {0};
 

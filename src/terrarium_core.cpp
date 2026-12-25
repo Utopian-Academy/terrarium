@@ -554,10 +554,13 @@ void updateModPool(World& w, int tick, int viewW, int viewH){
   int sx = std::max(1, (x1-x0)/64);
   int sy = std::max(1, (y1-y0)/36);
   int samp=0;
+  uint64_t soilSum=0; int soilCells=0;
+  const bool climateActive=w.microclimates && w.climate.valid();
   for(int y=y0; y<y1; y+=sy){
     for(int x=x0; x<x1; x+=sx){
       ++samp;
       if (w.water[y][x]>0) ++waterC;
+      else if (climateActive) { soilSum+=w.moist[y][x]; ++soilCells; }
       if (isEdiblePlant(w.terrain[y][x])) ++plantC;
       if (w.overlay[y][x] != ' ') ++overC;
     }
@@ -811,7 +814,15 @@ for(int i=0;i<15;++i) g_modVal[35+i]=clamp01f(odd[i]);
                      : 0.f;
 }
 
+// Two appended sources; neutral when the experimental climate is off.
+g_modVal[70] = soilCells ? clamp01f(float(soilSum)/(120.f*soilCells)) : 0.5f;
+int climateDir=terrarium::microclimate::direction(w.wind.dx,w.wind.dy);
+g_modVal[71] = climateActive && climateDir>=0
+    ? clamp01f(w.climate.shadow[climateDir] * 2.f * w.weather.rainStrength *
+               float(w.wind.strength)/MAX_WIND) : 0.f;
+
 for(int i=0;i<MOD_N;++i){
+  if(i>=70 && !climateActive){g_modVal[i]=0.f;prev[i]=0.f;continue;}
   float v = g_modVal[i]*2.0f - 1.0f;      // 0..1 -> -1..+1
   float dv = v - prev[i];
   prev[i] = v;
@@ -1584,6 +1595,7 @@ w.biome = biome;
   w.height.assign(H, std::vector<uint8_t>(W, 0));
   w.moist.assign(H, std::vector<uint8_t>(W, 0));
   w.springs.clear();
+  w.climate.clear();
 
   w.wind = Wind{0,0,0};
   w.weather = Weather{};
@@ -2071,6 +2083,16 @@ for (int y=0;y<H;++y) for (int x=0;x<W;++x) {
       w.ventX = vx; w.ventY = vy;
     }
   }
+  if(w.microclimates && w.biome!=CITY && w.biome!=SKY && w.biome!=OCEAN){
+    w.climate=terrarium::microclimate::build(w.height,w.water,W,H);
+    // Independent seed-derived prevailing wind only establishes initial soil.
+    // The live simulation uses its actual wind for rainfall.
+    int d=int(hash3(w.worldSeed,0x4d494352u,0x434c494du)&7u);
+    for(int y=0;y<H;++y)for(int x=0;x<W;++x)if(!w.water[y][x]){
+      int wet=int(w.moist[y][x])+int(w.climate.rain[d][y*W+x])/2;
+      w.moist[y][x]=uint8_t(std::clamp(wet,0,255));
+    }
+  }
 }
 
 // ---------------- Water flow ----------------
@@ -2183,11 +2205,19 @@ static void stepWater(World& w, Rng& r) {
     if (w.biome==TROPICAL) rainTileMul = 1.05f;
     if (w.biome==DESERT) rainTileMul = 0.08f;
     int hits = (int)std::max(0.0f, hitsBase * rainTileMul);
+    const bool climateActive=w.microclimates && w.climate.valid();
+    const int dir=terrarium::microclimate::direction(w.wind.dx,w.wind.dy);
     for (int i=0; i<hits; ++i) {
       int x=r.i(0,W-1), y=r.i(0,H-1);
+      int rainChance=128;
+      if(climateActive){
+        rainChance+=terrarium::microclimate::exposure(w.climate,dir,y*W+x,w.wind.strength);
+        if(next[y][x]==0 && r.i(0,255)<rainChance)
+          w.moist[y][x]=uint8_t(std::min(255,int(w.moist[y][x])+8));
+      }
       int wetN = countNeighborsWater(next, x, y);
       if (wetN == 0 && !r.oneIn(7)) continue;
-      if (next[y][x] < 7 && r.oneIn(2)) next[y][x]++;
+      if (next[y][x] < 7 && (climateActive ? r.i(0,255)<rainChance : r.oneIn(2))) next[y][x]++;
     }
   }
 
@@ -2197,7 +2227,11 @@ static void stepWater(World& w, Rng& r) {
     int x=r.i(0,W-1), y=r.i(0,H-1);
     uint8_t &m = w.moist[y][x];
     if (m==0) continue;
-    if (r.oneIn(10)) m--; // very gentle
+    // Cooler high relief dries more slowly; bounded thermal offset.
+    int denom=10;
+    if(w.microclimates && w.climate.valid())
+      denom-=terrarium::microclimate::thermalOffset(w.height[y][x])/2;
+    if (r.oneIn(denom)) m--; // very gentle
   }
 
 for (int k=0; k<moves; ++k) {
@@ -2310,7 +2344,10 @@ static void waterSinks(World& w, Rng& r, Season s) {
     }
 
     // Evaporation.
-    if (r.u01() < evap*retain) {
+    float localEvap=evap;
+    if(w.microclimates && w.climate.valid())
+      localEvap*=1.f+0.025f*terrarium::microclimate::thermalOffset(alt);
+    if (r.u01() < localEvap*retain) {
       d--; 
       int mm = (int)w.moist[y][x] + 6;
       if (mm > 255) mm = 255;
@@ -2520,6 +2557,8 @@ static void stepTerrain(World& w, Rng& r, Season s, int tick) {
       int fert = wet*3 + g + tg + flo + fern;
       float p = 0.0032f * fert * w.bw.growRate * springBoost * rainBoost * altGrow / winterSlow;
       if (w.biome==TROPICAL) p *= 1.25f;
+      if(w.microclimates && w.climate.valid())
+        p *= 0.65f+0.70f*(float(w.moist[y][x])/255.f);
       if (fert>0 && r.u01() < p) next[y][x] = ',';
       if (wet>0 && r.u01() < 0.05f * w.bw.reedChance * rainBoost / winterSlow) next[y][x] = ':';
       // (disabled) rockification over time tended to turn the whole world into cliffs.

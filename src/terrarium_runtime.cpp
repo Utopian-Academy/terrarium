@@ -15,6 +15,7 @@ struct CliOptions {
   bool wantMidi = false;
   bool printVersion = false;
   bool watersheds = false;
+  bool microclimates = false;
   bool kiosk = false;  // start straight into the world, no menu
   int microFont = 8;   // world glyph size: 8 = full, 4 or 2 = micro marks
   int startTps = DEFAULT_TPS;
@@ -104,6 +105,8 @@ CliOptions parseCliOptions(int argc, char** argv) {
       options.biome = parseBiomeName(argv[++i]);
     } else if (std::strcmp(argv[i], "--watersheds") == 0) {
       options.watersheds = true;
+    } else if (std::strcmp(argv[i], "--microclimates") == 0) {
+      options.microclimates = true;
     } else if (std::strcmp(argv[i], "--windowed") == 0) {
       options.startFullscreen = false;
     } else if (std::strcmp(argv[i], "--fullscreen") == 0) {
@@ -214,6 +217,7 @@ void initializeSimulation(const CliOptions& options, RuntimeResources& resources
   seed = makeSeed();
   rng = Rng(seed);
   world.watersheds = options.watersheds;
+  world.microclimates = options.microclimates;
   seedWorld(world, rng, options.biome);
 
   if (resources.midi.open(0)) {
