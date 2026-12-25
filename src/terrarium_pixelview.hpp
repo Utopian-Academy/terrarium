@@ -2527,7 +2527,9 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
   // Small stable per-cell jitter so flat areas read as texture, not banding.
   uint32_t h = hash3((uint32_t)x, (uint32_t)y, w.worldSeed);
   int j = (int)(h & 15u) - 8;
-  Season season = seasonAt(tick);
+  const SeasonPosition seasonPos=seasonPositionAt(tick);
+  Season season=seasonPos.season;
+  const float seasonalEntry=seasonEntryBlend(seasonPos.phase);
   bool liveSnow = (g_weatherMode == 1 && liveWeatherNow().snowing);
   bool snowy = liveSnow ||
                (season == WINTER && w.biome != TROPICAL && w.biome != DESERT);
@@ -3086,6 +3088,11 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
     r = (int)(r * shape); g = (int)(g * shape); b = (int)(b * shape);
   }
 
+  // The palette carries the previous season into the next instead of
+  // repainting the entire stand at one tick. The original seasonal recipes
+  // remain intact away from this brief crossfade.
+  auto seasonalGrade=[&](Season evalSeason,float sl,int& r,int& g,int& b){
+    const bool evalSnowy=liveSnow||(evalSeason==WINTER&&w.biome!=TROPICAL&&w.biome!=DESERT);
   // ---- Seasonal legibility ----
   // A +14 red / -6 green nudge was not a season, it was a rumour. The canopy
   // is the loudest signal nature has, so it carries most of this: woods turn,
@@ -3096,11 +3103,10 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
     bool leafy = woody || t == '#';
     bool grassy = (t == ',' || t == '"' || t == ';' || t == ':');
     if (leafy) {
-      float sl = seasonLerp(tick);
       uint32_t th = hash3((uint32_t)(x / 2), (uint32_t)(y / 2),
                           w.worldSeed ^ 0xAC0A17u);
       float own = (float)(th & 255u) / 255.f;      // this tree's own clock
-      if (season == AUTUMN) {
+      if (evalSeason == AUTUMN) {
         float turn = std::clamp(sl * 1.5f - own * 0.45f, 0.f, 1.f);
         int tr, tg, tb;
         switch ((th >> 9) % 4u) {                  // gold, amber, rust, scarlet
@@ -3112,14 +3118,14 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
         r = (int)(r + (tr - r) * turn);
         g = (int)(g + (tg - g) * turn);
         b = (int)(b + (tb - b) * turn);
-      } else if (season == WINTER) {
+      } else if (evalSeason == WINTER) {
         // Bare wood: the leaves are on the ground, not the tree.
         float bare = std::clamp(0.55f + 0.45f * sl, 0.f, 1.f);
         int tr = 104 + (int)(26.f * own), tg = 88 + (int)(20.f * own), tb = 74;
         r = (int)(r + (tr - r) * bare);
         g = (int)(g + (tg - g) * bare);
         b = (int)(b + (tb - b) * bare);
-      } else if (season == SPRING) {
+      } else if (evalSeason == SPRING) {
         // New growth, and blossom on about a third of the stand.
         float fresh = std::clamp(1.f - sl * 0.7f, 0.f, 1.f);
         g = (int)(g + (200 - g) * 0.30f * fresh);
@@ -3136,7 +3142,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
             b = (int)(b + (pb - b) * bloom);
           }
         }
-      } else if (season == SUMMER) {
+      } else if (evalSeason == SUMMER) {
         g = (int)(g * 0.94f); r = (int)(r * 1.05f);   // deep, slightly dusty
       }
     } else if (grassy) {
@@ -3145,24 +3151,23 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
       // their own. That is why softening the terrain grade made summer and
       // autumn look identical out here. It goes TAWNY, not gold: a hayfield
       // in October is straw, not a maple.
-      float sl = seasonLerp(tick);
       uint32_t gh2 = hash3((uint32_t)(x / 3), (uint32_t)(y / 3),
                            w.worldSeed ^ 0x62A55u);
       float own = (float)(gh2 & 255u) / 255.f;
-      if (season == AUTUMN) {
+      if (evalSeason == AUTUMN) {
         float turn = std::clamp(sl * 1.3f - own * 0.35f, 0.f, 1.f) * 0.70f;
         int tr = 172 + (int)(26.f * own), tg = 148 + (int)(20.f * own), tb = 84;
         r = (int)(r + (tr - r) * turn);
         g = (int)(g + (tg - g) * turn);
         b = (int)(b + (tb - b) * turn);
-      } else if (season == WINTER) {
+      } else if (evalSeason == WINTER) {
         // Dead straw under the snow, where the snow has not covered it.
         float dead = std::clamp(0.45f + 0.40f * sl, 0.f, 1.f) * 0.78f;
         int tr = 134 + (int)(20.f * own), tg = 120 + (int)(16.f * own), tb = 88;
         r = (int)(r + (tr - r) * dead);
         g = (int)(g + (tg - g) * dead);
         b = (int)(b + (tb - b) * dead);
-      } else if (season == SPRING) {
+      } else if (evalSeason == SPRING) {
         float fresh = std::clamp(1.f - sl * 0.6f, 0.f, 1.f);
         g = (int)(g + (190 - g) * 0.22f * fresh);
         b = (int)(b + (110 - b) * 0.10f * fresh);
@@ -3177,9 +3182,9 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
     // -6 green this stacked on top of the canopy turn above and took the
     // whole world to chocolate — and on ALPINE's blue-grey scree the two
     // together came out lilac.
-    if (season == AUTUMN) { r += 6; g += 1; b -= 4; }
-    else if (season == SPRING) { g += 7; b += 2; }
-    else if (snowy) {
+    if (evalSeason == AUTUMN) { r += 6; g += 1; b -= 4; }
+    else if (evalSeason == SPRING) { g += 7; b += 2; }
+    else if (evalSnowy) {
       r = (int)(r * 0.90f) + 14; g = (int)(g * 0.92f) + 12; b += 22;
       // Snow settles on open ground and grass; trees and shrubs just take
       // the frost tint above (snowy pine forest, not white-out).
@@ -3194,7 +3199,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
         // low-frequency pattern, and the edges of the banks come out
         // dithered for free because the blend is continuous.
         float depth = pixelviewFbm2(x, y, 7.0f, w.worldSeed ^ 0x534E4F57u);
-        float level = 0.26f + 0.44f * seasonLerp(tick);
+        float level = 0.26f + 0.44f * sl;
         float lay = std::clamp((depth - (1.f - level)) * 3.2f, 0.f, 1.f);
         if (lay > 0.f) {
           // Snow in shade is BLUE. Flat 226,232,244 is why it read as paper
@@ -3213,13 +3218,23 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
         // A DUSTING. At 0.35-0.80 this repainted the city white for the whole
         // of a (day-long) winter, which on a bright panel is a lot of lamp.
         uint32_t sh = hash3((uint32_t)x, (uint32_t)y, 0x524F4F46u);
-        float lay = (0.10f + 0.20f * seasonLerp(tick)) *
+        float lay = (0.10f + 0.20f * sl) *
                     (0.35f + 0.65f * (float)(sh & 255u) / 255.f);
         r = (int)(r + (232 - r) * lay);
         g = (int)(g + (238 - g) * lay);
         b = (int)(b + (248 - b) * lay);
       }
     }
+  }
+
+  };
+  if(tintable){
+    if(seasonalEntry<1.f){
+      int pr=r,pg=g,pb=b;
+      seasonalGrade(previousSeason(season),1.f,pr,pg,pb);
+      seasonalGrade(season,seasonPos.phase,r,g,b);
+      r=int(pr+(r-pr)*seasonalEntry);g=int(pg+(g-pg)*seasonalEntry);b=int(pb+(b-pb)*seasonalEntry);
+    }else seasonalGrade(season,seasonPos.phase,r,g,b);
   }
 
   // Marine life: shoals working the water, drawn over it. Only where there is
@@ -3251,8 +3266,15 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
   // Ice. Water is the other unmistakable seasonal tell: it freezes from the
   // shallows outward, so a pond goes over completely while a harbour or an
   // open sea only crusts at its edges.
-  if (d > 0 && snowy && w.biome != TROPICAL) {
-    float sl = seasonLerp(tick);
+  const bool naturalIce=w.biome!=TROPICAL&&w.biome!=DESERT;
+  float iceSeason=0.f;
+  if(naturalIce){
+    if(season==WINTER)iceSeason=std::clamp(seasonPos.phase*1.25f,0.f,1.f)*seasonalEntry;
+    else if(season==SPRING)iceSeason=1.f-seasonalEntry;
+  }
+  if(liveSnow&&w.biome!=TROPICAL)
+    iceSeason=std::max(iceSeason,std::clamp(seasonPos.phase*1.25f,0.f,1.f));
+  if(d>0&&iceSeason>0.f){
     float depthFactor = (d <= 2) ? 1.0f : (d <= 4 ? 0.45f : 0.10f);
     // Coherent roughness, for the same reason the snow drifts: a per-cell
     // random made the ice surface white noise, and a crack chosen by
@@ -3260,7 +3282,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
     // forty-one. Ice does not craze one pixel at a time.
     float rough = 0.78f + 0.22f * pixelviewFbm2(x, y, 6.0f,
                                                 w.worldSeed ^ 0x1CE1u);
-    float ice = std::clamp(sl * 1.25f, 0.f, 1.f) * depthFactor * rough;
+    float ice = iceSeason * depthFactor * rough;
     if (ice > 0.02f) {
       r = (int)(r + (198 - r) * ice);
       g = (int)(g + (220 - g) * ice);
@@ -3301,7 +3323,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
                         w.worldSeed ^ (season == AUTUMN ? 0x1EAFu : 0xB1055u));
     if ((lh % (season == AUTUMN ? 300u : 420u)) == 0u) {
       float flutter = 0.55f + 0.45f * std::sin(animT * 3.1f + (float)(lh & 31u));
-      float p = flutter * br2 * (season == AUTUMN ? 0.85f : 0.75f);
+      float p = flutter * br2 * (season == AUTUMN ? 0.85f : 0.75f) * seasonalEntry * seasonEntryBlend(1.f-seasonPos.phase);
       if (season == AUTUMN) {
         switch ((lh >> 7) % 3u) {
           case 0:  rr += 210.f * p; gg += 140.f * p; bb += 40.f * p; break;

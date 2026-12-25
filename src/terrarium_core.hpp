@@ -1,4 +1,5 @@
 #pragma once
+#include <ctime>
 #include "terrarium_microclimate.hpp"
 
 // terrarium_0.42_cloudfix.cpp
@@ -568,6 +569,31 @@ inline float g_modCC01[MOD_SLOTS] = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
 // Shared engine functions implemented in terrarium_core.cpp.
 void applyModMatrix();
 void updateModPool(World& w, int tick, int viewW, int viewH);
+// The same local-calendar snapshot supplies both season and its progress.
+struct SeasonPosition { Season season=SPRING;float phase=0.f; };
+SeasonPosition calendarSeasonPosition(const std::tm& local,int mode);
+SeasonPosition seasonPositionAt(int tick);
+inline Season previousSeason(Season s){return Season((int(s)+3)%4);}
+// Color identity follows the actual world cell, including while the camera
+// moves; time is reserved for subtle presentation animation.
+inline uint32_t stableCellVisualHash(const World& w,int x,int y){
+  return hash3(uint32_t(x),uint32_t(y),w.worldSeed);
+}
+inline float grassSway01(const VisualMotion& m,int x,int y){
+  // A coherent travelling ripple of light, not a new random bit per cell.
+  double p=.17*(double(x)-m.leafX)+.11*(double(y)-m.leafY)+double(m.waveTime)*.35;
+  return (.5f+.5f*float(std::sin(p)))*(m.strength/MAX_WIND);
+}
+inline float seasonEntryBlend(float phase){
+  float t=std::clamp(phase/.18f,0.f,1.f);
+  return t*t*(3.f-2.f*t);
+}
+// Gentle continuous annual dim (summer noon 1, winter 0.8), not a
+// repeated sawtooth that resets at the boundary.
+inline float seasonLightFactor(Season season,float phase){
+  float year=(float(season)+std::clamp(phase,0.f,1.f)-1.5f)*1.57079632679f;
+  return .90f+.10f*std::cos(year);
+}
 Season seasonAt(int tick);
 float seasonLerp(int tick);
 bool nightish(int tick);
@@ -590,6 +616,7 @@ struct Daylight {
 // 0 = off (always noon), 1 = sim ticks (one day = 8*DAY_TICKS),
 // 2 = wall clock (the vat lives in your timezone).
 extern int g_daynightMode;
+Daylight daylightForHour(float hour);
 Daylight daylightNow(int tick);
 
 // Season pacing: 0 = sim ticks (a "year" in minutes), 1 = one season per

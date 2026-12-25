@@ -1,5 +1,11 @@
 # Terrarium changes
 
+## Unreleased — gentle seasonal light and flora
+
+Smooth foliage, ice, day/night and desktop seasonal light at calendar edges;
+local-midnight alignment, stable world-cell flora colors and soft coherent
+wind highlights. See [reproductions and tests](docs/NATURAL_TRANSITIONS.md).
+
 ## Unreleased — experimental microclimates
 
 Opt-in local elevation temperature, actual wind orographic rainfall and moisture

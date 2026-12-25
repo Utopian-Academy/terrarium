@@ -173,6 +173,18 @@ if(BUILD_TESTING)
   add_test(NAME terrarium-integration-check COMMAND terrarium-integration-check)
 endif()
 
+# Real desktop glyph color and shared pixel calendar regression.
+add_executable(terrarium-elegance-check tools/terrarium_elegance_check.cpp
+  src/terrarium_core.cpp src/terrarium_visuals.cpp src/terrarium_glyphs.cpp)
+target_compile_definitions(terrarium-elegance-check PRIVATE
+  TERRA_W=${TERRA_CONTACT_SIZE} TERRA_H=${TERRA_CONTACT_SIZE} SDL_MAIN_HANDLED)
+target_include_directories(terrarium-elegance-check PRIVATE src ${SDL2_INCLUDE_DIRS})
+target_link_libraries(terrarium-elegance-check PRIVATE ${SDL2_LIBRARIES})
+target_compile_options(terrarium-elegance-check PRIVATE ${SDL2_CFLAGS_OTHER})
+if(BUILD_TESTING)
+  add_test(NAME terrarium-elegance-check COMMAND terrarium-elegance-check)
+endif()
+
 if(TERRARIUM_USE_FLUIDSYNTH)
   pkg_check_modules(FLUIDSYNTH REQUIRED fluidsynth)
   target_compile_definitions(terrarium PRIVATE USE_FLUIDSYNTH)
