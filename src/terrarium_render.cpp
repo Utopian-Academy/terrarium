@@ -16,6 +16,7 @@ namespace {
 struct RenderPassState {
   Season season = SPRING;
   float seasonBlend = 0.0f;
+  float seasonLight = 1.0f;
   int viewW = 0;
   int viewH = 0;
 };
@@ -23,7 +24,8 @@ struct RenderPassState {
 void renderWorldPass(SDL_Renderer* renderer, const Layout& layout, World& world,
                      GlyphCache& worldGlyphs, int tick,
                      const RenderPassState& frame) {
-  const Daylight daylight = daylightNow(tick);
+  const Daylight daylight=daylightNow(tick);
+  const auto& motion=visualMotionAt(world,double(tick)*.2);
   for (int y = 0; y < frame.viewH; ++y) {
     int worldY = g_camY + y;
     int y0 = (y * layout.simHpx) / frame.viewH;
@@ -58,26 +60,22 @@ void renderWorldPass(SDL_Renderer* renderer, const Layout& layout, World& world,
       if (world.entities[worldY][worldX] == ' ' &&
           world.overlay[worldY][worldX] == ' ' &&
           world.water[worldY][worldX] == 0) {
-        uint32_t hash =
-            hash3((uint32_t)worldX, (uint32_t)worldY, (uint32_t)(tick / 6));
+        uint32_t hash=stableCellVisualHash(world,worldX,worldY);
         glyph = terrainGlyphVariant(glyph, hash, frame.season, world.weather);
       }
 
       SDL_Texture* texture = worldGlyphs.get(renderer, (unsigned char)glyph);
       if (texture) {
-        RGB fg = fgForChar(world, glyph, frame.season, frame.seasonBlend, tick,
-                           x, y);
+        RGB fg = fgForChar(world, glyph, frame.season, frame.seasonBlend,tick,
+                           worldX,worldY,frame.seasonLight);
         applyDaylight(fg, daylight);
 
         if ((world.terrain[worldY][worldX] == ',' ||
              world.terrain[worldY][worldX] == '"') &&
-            world.wind.strength > 0) {
-          uint32_t hash =
-              hash3((uint32_t)x, (uint32_t)y, (uint32_t)(tick / 3));
-          if (hash & 1u) {
-            fg.g = clampU8((int)fg.g + 20);
-            fg.r = clampU8((int)fg.r + 5);
-          }
+            motion.strength>0.f) {
+          float sway=grassSway01(motion,worldX,worldY);
+          fg.g=clampU8(int(fg.g+9.f*sway));
+          fg.r=clampU8(int(fg.r+3.f*sway));
         }
 
         if ((glyph == '/' || glyph == '\\' || glyph == '|') &&
@@ -110,8 +108,10 @@ void render(SDL_Renderer* renderer, const Layout& layout, World& world,
             int menuSel, bool synthEnabled, const std::string& sf2Path,
             UiLang uiLang) {
   RenderPassState frame;
-  frame.season = seasonAt(tick);
-  frame.seasonBlend = seasonLerp(tick) * world.cloudOpacity;
+  const auto season=seasonPositionAt(tick);
+  frame.season=season.season;
+  frame.seasonBlend=season.phase;
+  frame.seasonLight=seasonLightFactor(season.season,season.phase);
   frame.viewW = std::max(1, W / std::max(1, g_zoom));
   frame.viewH = std::max(1, H / std::max(1, g_zoom));
 

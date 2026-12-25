@@ -50,60 +50,73 @@ static int countNeighborsWater(const Water& w, int x, int y) {
 
 int g_seasonMode = 0;  // 0 = sim ticks, 1 = one season per real day, 2 = calendar
 
-static void localNow(std::tm& lt) {
-  std::time_t now = std::time(nullptr);
+static std::time_t localNow(std::tm& lt) {
+  // Wall-clock modes are queried from many pixels. Refresh the civil
+  // calendar once per second per thread, not through localtime per cell.
+  std::time_t now=std::time(nullptr);
+  thread_local std::time_t last{};
+  thread_local std::tm cached{};
+  thread_local bool ready=false;
+  if(!ready||last!=now){
 #ifdef _WIN32
-  localtime_s(&lt, &now);
+    localtime_s(&cached,&now);
 #else
-  localtime_r(&now, &lt);
+    localtime_r(&now,&cached);
 #endif
+    last=now;ready=true;
+  }
+  lt=cached;return now;
 }
 
-Season seasonAt(int tick) {
-  if (g_seasonMode == 1) {
-    // One season per real day: a four-day year, aligned to local midnight.
-    return (Season)((std::time(nullptr) / 86400) % 4);
-  }
-  if (g_seasonMode == 2) {
-    std::tm lt{}; localNow(lt);
-    int m = lt.tm_mon;  // 0=Jan; northern-hemisphere calendar
-    if (m == 11 || m <= 1) return WINTER;
-    if (m <= 4) return SPRING;
-    if (m <= 7) return SUMMER;
-    return AUTUMN;
-  }
-  return (Season)((tick / SEASON_TICKS) % 4);
+static bool leapYear(int y){return y%4==0&&(y%100!=0||y%400==0);}
+static int daysInMonth(int y,int m){
+  constexpr int days[]={31,28,31,30,31,30,31,31,30,31,30,31};
+  return days[m]+(m==1&&leapYear(y)?1:0);
 }
-
-float seasonLerp(int tick) {
-  if (g_seasonMode == 1) {
-    std::tm lt{}; localNow(lt);
-    return ((float)lt.tm_hour * 3600.f + (float)lt.tm_min * 60.f +
-            (float)lt.tm_sec) / 86400.f;
-  }
-  if (g_seasonMode == 2) {
-    std::tm lt{}; localNow(lt);
-    int m = lt.tm_mon;
-    int intoSeason = (m == 11) ? 0 : ((m + 1) % 3);  // months into the season
-    return ((float)intoSeason + (float)(lt.tm_mday - 1) / 31.f) / 3.f;
-  }
-  return float(tick % SEASON_TICKS) / float(SEASON_TICKS);
+static int64_t daysAtYearStart(int y){
+  // Gregorian civil-day number relative to 1970, independent of UTC
+  // offset/DST. Local midnight drives both the daily season and its phase.
+  auto leaps=[](int64_t v){return v/4-v/100+v/400;};
+  return int64_t(y-1970)*365+leaps(y-1)-leaps(1969);
 }
+SeasonPosition calendarSeasonPosition(const std::tm& lt,int mode){
+  int y=lt.tm_year+1900,m=std::clamp(lt.tm_mon,0,11);
+  int day=std::clamp(lt.tm_mday,1,daysInMonth(y,m));
+  float dayPhase=std::clamp((float(lt.tm_hour)*3600.f+float(lt.tm_min)*60.f+
+                            float(lt.tm_sec))/86400.f,0.f,1.f);
+  if(mode==1){
+    int64_t n=daysAtYearStart(y)+day-1;
+    for(int i=0;i<m;++i)n+=daysInMonth(y,i);
+    return {Season((n%4+4)%4),dayPhase};
+  }
+  Season s=(m==11||m<=1)?WINTER:m<=4?SPRING:m<=7?SUMMER:AUTUMN;
+  int into=(m==11)?0:((m+1)%3);
+  return {s,(float(into)+(float(day-1)+dayPhase)/float(daysInMonth(y,m)))/3.f};
+}
+SeasonPosition seasonPositionAt(int tick){
+  if(g_seasonMode==1||g_seasonMode==2){
+    std::tm lt{};const std::time_t now=localNow(lt);
+    thread_local std::time_t last{};
+    thread_local int mode=-1;
+    thread_local SeasonPosition cached{};
+    if(mode!=g_seasonMode||last!=now){
+      cached=calendarSeasonPosition(lt,g_seasonMode);last=now;mode=g_seasonMode;
+    }
+    return cached;
+  }
+  return {Season((tick/SEASON_TICKS)%4),float(tick%SEASON_TICKS)/float(SEASON_TICKS)};
+}
+Season seasonAt(int tick){return seasonPositionAt(tick).season;}
+float seasonLerp(int tick){return seasonPositionAt(tick).phase;}
 bool nightish(int tick) { return daylightNow(tick).level < 0.35f; }
 
 int g_daynightMode = 1;
 
 Daylight daylightNow(int tick) {
   float hour;
-  if (g_daynightMode == 2) {
-    std::time_t now = std::time(nullptr);
-    std::tm lt{};
-#ifdef _WIN32
-    localtime_s(&lt, &now);
-#else
-    localtime_r(&now, &lt);
-#endif
-    hour = (float)lt.tm_hour + (float)lt.tm_min / 60.0f;
+  if(g_daynightMode==2){
+    std::tm lt{};localNow(lt);
+    hour=float(lt.tm_hour)+float(lt.tm_min)/60.f+float(lt.tm_sec)/3600.f;
   } else if (g_daynightMode == 1) {
     // One full day = 8*DAY_TICKS (24 minutes at 5 tps). Start mid-morning
     // so a fresh vat opens in daylight.
@@ -114,6 +127,11 @@ Daylight daylightNow(int tick) {
     return {1.0f, 0.0f};
   }
 
+  return daylightForHour(hour);
+}
+
+Daylight daylightForHour(float hour){
+  if(hour<0.f||hour>=24.f){hour=std::fmod(hour,24.f);if(hour<0.f)hour+=24.f;}
   auto smooth = [](float x) {
     x = x < 0.f ? 0.f : (x > 1.f ? 1.f : x);
     return x * x * (3.f - 2.f * x);
@@ -130,8 +148,10 @@ Daylight daylightNow(int tick) {
     d.warm = 0.8f * (1.f - std::fabs((hour - 6.75f) / 1.75f));   // sunrise gold
   else if (hour >= 17.5f && hour < 22.f)
     d.warm = 1.0f * (1.f - std::fabs((hour - 19.75f) / 2.25f));  // sunset amber
-  else if (d.level <= 0.f)
-    d.warm = -0.6f;                                              // moonlight
+  else if(hour<5.f)
+    d.warm=-.6f*(1.f-smooth(hour-4.f)); // moonlight to blue hour, no jump
+  else if(hour>=22.f)
+    d.warm=-.6f*smooth(hour-22.f);     // blue hour to moonlight
   return d;
 }
 

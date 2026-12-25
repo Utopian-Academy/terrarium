@@ -188,23 +188,24 @@ void vividifyColor(RGB& color) {
   color.b = clampU8((int)(blue * 255.0f));
 }
 
-void applySeasonTintToColor(RGB& color, Season season) {
-  if (season == AUTUMN) {
-    color.r = clampU8((int)color.r + 10);
-    color.g = clampU8((int)color.g - 2);
-  } else if (season == WINTER) {
-    color.r = clampU8((int)color.r + 6);
-    color.g = clampU8((int)color.g + 6);
-    color.b = clampU8((int)color.b + 10);
-  }
+void applySeasonTintToColor(RGB& color,Season season,float phase){
+  auto tint=[](Season s){
+    return s==AUTUMN?RGB{10,0,0}:s==WINTER?RGB{6,6,10}:RGB{0,0,0};
+  };
+  auto prev=tint(previousSeason(season)),now=tint(season);
+  float k=seasonEntryBlend(phase);
+  float gr=(season==AUTUMN?-2.f:0.f)*k+
+           (previousSeason(season)==AUTUMN?-2.f:0.f)*(1.f-k);
+  color.r=clampU8(int(color.r+prev.r+(now.r-prev.r)*k));
+  color.g=clampU8(int(color.g+prev.g+(now.g-prev.g)*k+gr));
+  color.b=clampU8(int(color.b+prev.b+(now.b-prev.b)*k));
 }
 
-void applySceneDimToColor(RGB& color, const World& world, float seasonBlend) {
-  float dim = std::clamp(1.0f - seasonBlend, 0.45f, 1.0f);
-  dim *= (1.0f - world.biomeFade);
-  color.r = (uint8_t)(color.r * dim);
-  color.g = (uint8_t)(color.g * dim);
-  color.b = (uint8_t)(color.b * dim);
+void applySceneDimToColor(RGB& color,const World& world,float seasonLight){
+  // Once-per-season sawtooth dimming used to jump from 45% to 100%
+  // brightness at the boundary. Use a gentle annual light curve instead.
+  float dim=seasonLight*(1.f-world.biomeFade);
+  color.r=uint8_t(color.r*dim);color.g=uint8_t(color.g*dim);color.b=uint8_t(color.b*dim);
 }
 
 RGB colorShortGrass(Biome biome, uint32_t hash) {
@@ -706,8 +707,8 @@ char renderCharAt(const World& world, int x, int y, int tick) {
 RGB baseBgFor(const World&, int, int, int, Season, float) { return RGB{0, 0, 0}; }
 
 RGB fgForChar(const World& world, char c, Season season, float seasonBlend,
-              int tick, int x, int y) {
-  uint32_t hash = hash3((uint32_t)x, (uint32_t)y, (uint32_t)(tick / 12));
+              int tick, int x, int y,float seasonLight) {
+  uint32_t hash=stableCellVisualHash(world,x,y);
   RGB fg{235, 235, 235};
 
   if (c == '.' || c == ' ') {
@@ -720,8 +721,8 @@ RGB fgForChar(const World& world, char c, Season season, float seasonBlend,
     fg = {235, 235, 235};
   }
 
-  applySeasonTintToColor(fg, season);
-  applySceneDimToColor(fg, world, seasonBlend);
+  applySeasonTintToColor(fg,season,seasonBlend);
+  applySceneDimToColor(fg,world,seasonLight>=0.f?seasonLight:seasonLightFactor(season,seasonBlend));
   vividifyColor(fg);
   return fg;
 }
