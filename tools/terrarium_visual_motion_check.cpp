@@ -73,6 +73,41 @@ int main(){
   check(std::abs(int(p)-int(q))<=1,"cloud seam interpolation continuous");
   grid.offX=.99f;p=sampleCloudCell(grid,0,0);grid.offX=1.01f;q=sampleCloudCell(grid,0,0);
   check(std::abs(int(p)-int(q))<=2,"fractional cloud sample does not jump at cell boundary");
+  // The first ordinary 23-tick blur used to remove 71/255 from an
+  // individual displayed sample instantaneously (mean ~15.6/255).
+  // Compare the *real shared rendering sampler* at identical phase.
+  World cloudLand;Rng rc(992);seedWorld(cloudLand,rc,MEADOW);
+  check(cloudLand.clouds.field==cloudLand.clouds.display,"seeded cloud appearance exactly matches the simulation");
+  double largestMean=0;int largestDelta=0;float largestVelocityStep=0;
+  for(int k=0;k<100;++k){
+    auto old=cloudLand.clouds;
+    step(cloudLand,rc,banner,k);g_stepEvents.clear();
+    old.displayOffX=cloudLand.clouds.displayOffX;
+    old.displayOffY=cloudLand.clouds.displayOffY;
+    double sum=0;int count=0;
+    for(int y=0;y<H;y+=4)for(int x=0;x<W;x+=4){
+      const int d=std::abs(int(sampleCloudCell(old,x,y))-int(sampleCloudCell(cloudLand.clouds,x,y)));
+      sum+=d;++count;largestDelta=std::max(largestDelta,d);
+    }
+    largestMean=std::max(largestMean,sum/count);
+    largestVelocityStep=std::max(largestVelocityStep,std::fabs(old.displayVx-cloudLand.clouds.displayVx));
+  }
+  check(largestMean<5.0 && largestDelta<=20,"coarse cloud evolution no longer flashes the entire pattern");
+  check(largestVelocityStep<.04f,"visual advection speed varies gradually");
+  // Artificially hold the weather's target field after an ordinary step.
+  // The display catches up rather than accumulating a permanent fog lag.
+  for(int k=0;k<16;++k){cloudLand.wind={0,0,0};step(cloudLand,rc,banner,1);g_stepEvents.clear();}
+  check(cloudLand.clouds.display==cloudLand.clouds.field,"cloud display converges to a stationary target");
+  for(int k=0;k<20;++k){cloudLand.wind={1,0,5};step(cloudLand,rc,banner,1);g_stepEvents.clear();}
+  float preReverse=cloudLand.clouds.displayVx;
+  cloudLand.wind={-1,0,5};step(cloudLand,rc,banner,1);g_stepEvents.clear();
+  check(preReverse>0 && cloudLand.clouds.displayVx>0 && cloudLand.clouds.displayVx<preReverse,"ground cloud reversal decelerates smoothly");
+  for(int k=0;k<12;++k){cloudLand.wind={-1,0,5};step(cloudLand,rc,banner,1);g_stepEvents.clear();}
+  check(cloudLand.clouds.displayVx<-.04f,"ground cloud drift follows the new wind after easing");
+  cloudLand.clouds.displayOffX=float(CW)-.001f; p=sampleCloudCell(cloudLand.clouds,0,0);
+  cloudLand.clouds.displayOffX=.001f; q=sampleCloudCell(cloudLand.clouds,0,0);
+  check(std::abs(int(p)-int(q))<=1,"presented cloud advection wraps without a seam");
+  std::printf("PASS cloud morphology maximum mean %.3f/255, maximum sample %d/255; convergent density, continuous reversal.\n",largestMean,largestDelta);
   // Actual open-water frame over a reverse-wind change.
   World ocean;Rng ro(55);seedWorld(ocean,ro,OCEAN);ocean.wind={1,0,5};
   auto of=frame(ocean,1500.);ocean.wind={-1,0,1};float od=distance(of,frame(ocean,1500.01));

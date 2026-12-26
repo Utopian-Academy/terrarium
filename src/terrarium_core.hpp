@@ -312,6 +312,12 @@ struct Weather {
 
 struct Clouds {
   std::vector<uint8_t> field;
+  // The simulated field drives weather; display relaxes toward it without
+  // revealing coarse mutations as one-frame flashes. Empty means a raw
+  // synthetic grid (used by diagnostics); seeded worlds allocate once.
+  std::vector<uint8_t> display;
+  float displayOffX=0.f, displayOffY=0.f;
+  float displayVx=0.f, displayVy=0.f;
   float offX = 0.0f;
   float offY = 0.0f;
 
@@ -421,16 +427,18 @@ inline const VisualMotion& visualMotionAt(const World& w,double time) {
 // Cloud texture is periodic, so interpolation across its last/first cells
 // is seamless on both desktop and one-pixel LED renderers.
 inline uint8_t sampleCloudCell(const Clouds& clouds,int x,int y){
-  float fx=float(x)/float(W)*CW+clouds.offX;
-  float fy=float(y)/float(H)*CH+clouds.offY;
+  const bool presented=!clouds.display.empty();
+  const auto& field=presented?clouds.display:clouds.field;
+  float fx=float(x)/float(W)*CW+(presented?clouds.displayOffX:clouds.offX);
+  float fy=float(y)/float(H)*CH+(presented?clouds.displayOffY:clouds.offY);
   float bx=std::floor(fx),by=std::floor(fy);
   int x0=int(bx)%CW,y0=int(by)%CH;
   if(x0<0)x0+=CW;
   if(y0<0)y0+=CH;
   int x1=(x0+1)%CW,y1=(y0+1)%CH;
   float tx=fx-bx,ty=fy-by;
-  int a=clouds.field[y0*CW+x0],b=clouds.field[y0*CW+x1];
-  int c=clouds.field[y1*CW+x0],d=clouds.field[y1*CW+x1];
+  int a=field[y0*CW+x0],b=field[y0*CW+x1];
+  int c=field[y1*CW+x0],d=field[y1*CW+x1];
   return uint8_t(std::clamp((a+(b-a)*tx)*(1.f-ty)+(c+(d-c)*tx)*ty,0.f,255.f)+.5f);
 }
 
