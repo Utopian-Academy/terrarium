@@ -145,6 +145,34 @@ int main(){
   check(maxRiverJump<=3,"millisecond river whitewater highlights remain continuous");
   check(maxRiverRange>=40,"whitewater remains bright and dynamic instead of being suppressed");
   std::printf("PASS actual river maximum 1ms channel step %d/255, maximum green motion range %d/255.\n",maxRiverJump,maxRiverRange);
+  // Isolate the shared deep-water shading path with no offshore
+  // cast, foliage, weather or creatures: meadow containing deep open water
+  // uses precisely the same swell/sun-glitter branch as the offshore sea.
+  World openWater;Rng rw(992);seedWorld(openWater,rw,MEADOW);
+  openWater.cloudOpacity=0.f;openWater.wind={1,0,2};openWater.weather=Weather{};
+  for(int y=0;y<H;++y)for(int x=0;x<W;++x){
+    openWater.terrain[y][x]='.';openWater.water[y][x]=7;
+    openWater.entities[y][x]=' ';openWater.overlay[y][x]=' ';openWater.height[y][x]=100;
+  }
+  std::vector<std::pair<int,int>> deepCells;
+  for(int y=H/4;y<3*H/4;y+=3)for(int x=W/4;x<3*W/4;x+=3)deepCells.emplace_back(x,y);
+  std::vector<PixelviewRGB> openPrior(deepCells.size());
+  std::vector<int> greenLo(deepCells.size(),255),greenHi(deepCells.size(),0);
+  int maxOpenJump=0,maxOpenRange=0,brightSamples=0;
+  for(int k=0;k<=1000;++k){
+    const double t=10.+k*.001;
+    for(size_t i=0;i<deepCells.size();++i){
+      auto [x,y]=deepCells[i];auto c=pixelviewCellColor(openWater,x,y,200,t);
+      if(k)maxOpenJump=std::max({maxOpenJump,std::abs(int(c.r)-int(openPrior[i].r)),
+                               std::abs(int(c.g)-int(openPrior[i].g)),std::abs(int(c.b)-int(openPrior[i].b))});
+      openPrior[i]=c;greenLo[i]=std::min(greenLo[i],int(c.g));greenHi[i]=std::max(greenHi[i],int(c.g));
+      brightSamples+=c.g>=145;
+    }
+  }
+  for(size_t i=0;i<greenLo.size();++i)maxOpenRange=std::max(maxOpenRange,greenHi[i]-greenLo[i]);
+  check(maxOpenJump<25,"open-water glitter cannot instantly flash across many RGB levels");
+  check(maxOpenRange>=70&&brightSamples>100,"open-water sun glitter keeps visibly bright peaks");
+  std::printf("PASS actual open-water maximum 1ms channel step %d/255, green motion range %d/255, bright samples %d.\n",maxOpenJump,maxOpenRange,brightSamples);
   using Clock=std::chrono::steady_clock;auto begin=Clock::now();
   for(int k=0;k<8;++k)frame(w,1000000.+.085*(k+1));
   double ms=std::chrono::duration<double,std::milli>(Clock::now()-begin).count()/8.;

@@ -1,5 +1,10 @@
 # Terrarium changes
 
+## Unreleased — natural deep-water sun glitter
+
+Stagger and fade slope-responsive sun glints instead of reselection flashes.
+See [measured continuity](docs/OCEAN_GLITTER_CONTINUITY.md).
+
 ## Unreleased — flowing river highlights
 
 Ease river whitewater glints along the existing ripple crest instead of

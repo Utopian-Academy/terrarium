@@ -2776,12 +2776,26 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
         // follows the slope, so the sets are still legible as movement.
         if (shoal < 0.45f) {
           float slope = std::fabs(swell) * (1.25f - 0.5f * displaySwell());
-          uint32_t gh = hash3((uint32_t)x, uint32_t(int64_t(y)+int64_t(waterT*4.)),
+          // Give each glint its own lifetime and stable selection. The
+          // old modulo-by-integer-density test reselected unrelated pixels
+          // whenever the slope crossed a rounding boundary, and all pixels
+          // re-rolled on the same quarter-second boundary.
+          double age = waterT*4. + double((h >> 8) & 1023u)/1024.;
+          int64_t epoch = int64_t(age);
+          uint32_t gh = hash3((uint32_t)x, uint32_t(int64_t(y)+epoch),
                               w.worldSeed ^ 0x611778u);
-          uint32_t density = (uint32_t)(90.f - 62.f * slope);
-          if (density < 8u) density = 8u;
-          if ((gh % density) == 0u) {
-            float g2 = 0.35f + 0.65f * slope;
+          float density = std::max(8.f,90.f-62.f*slope);
+          // Smooth probability threshold; compensate for the ~82% duty
+          // cycle of the lifetime envelope, keeping the same mean glitter
+          // energy and slope response without a new RNG draw.
+          float q = float(gh)*(1.f/4294967296.f)*density*.82f;
+          if (q < 1.18f) {
+            float gate = std::clamp((1.18f-q)/.36f,0.f,1.f);
+            gate = gate*gate*(3.f-2.f*gate);
+            float life = float(age-double(epoch));
+            float fade = std::clamp(std::min(life,1.f-life)/.18f,0.f,1.f);
+            fade = fade*fade*(3.f-2.f*fade);
+            float g2 = (0.35f + 0.65f * slope)*gate*fade;
             r = (int)(r + (210 - r) * g2 * 0.55f);
             g = (int)(g + (232 - g) * g2 * 0.55f);
             b = (int)(b + (246 - b) * g2 * 0.55f);
