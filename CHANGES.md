@@ -1,5 +1,10 @@
 # Terrarium changes
 
+## Unreleased — flowing river highlights
+
+Ease river whitewater glints along the existing ripple crest instead of
+flashing the full highlight in one frame. See [measured continuity](docs/RIVER_HIGHLIGHT_CONTINUITY.md).
+
 ## Unreleased — natural cloud weather
 
 Relax the coarse cloud image toward its evolving density and ease ground

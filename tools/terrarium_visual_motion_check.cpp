@@ -112,6 +112,39 @@ int main(){
   World ocean;Rng ro(55);seedWorld(ocean,ro,OCEAN);ocean.wind={1,0,5};
   auto of=frame(ocean,1500.);ocean.wind={-1,0,1};float od=distance(of,frame(ocean,1500.01));
   check(od<.025f,"open-water color frame survives reversal");
+  // Actual river pixels, not a synthetic sine-only check: freeze the
+  // ecology and weather on a winding three-cell river with genuine gradient.
+  // The old whitewater threshold caused a 55/255 RGB jump in a single ms.
+  World river;Rng rr(992);seedWorld(river,rr,MEADOW);
+  river.cloudOpacity=0.f;g_daynightMode=0;
+  for(int y=0;y<H;++y)for(int x=0;x<W;++x){
+    river.terrain[y][x]='.';river.water[y][x]=0;
+    river.entities[y][x]=' ';river.overlay[y][x]=' ';
+    river.height[y][x]=uint8_t(std::max(0,240-y));
+  }
+  std::vector<std::pair<int,int>> riverCells;
+  for(int y=10;y<std::min(H-10,220);++y){
+    int cx=std::clamp(W/2+int(12*std::sin(y*.05)),2,W-3);
+    for(int x=cx-1;x<=cx+1;++x){river.water[y][x]=2;riverCells.emplace_back(x,y);}
+  }
+  check(!riverCells.empty(),"river fixture has flowing cells");
+  std::vector<PixelviewRGB> prior(riverCells.size());
+  std::vector<int> lo(riverCells.size(),255),hi(riverCells.size(),0);
+  int maxRiverJump=0,maxRiverRange=0;
+  for(int k=0;k<1200;++k){
+    double t=2.+k*.001;
+    for(size_t i=0;i<riverCells.size();++i){
+      auto [x,y]=riverCells[i];
+      auto c=pixelviewCellColor(river,x,y,200,t);
+      if(k)maxRiverJump=std::max({maxRiverJump,std::abs(int(c.r)-int(prior[i].r)),
+                                std::abs(int(c.g)-int(prior[i].g)),std::abs(int(c.b)-int(prior[i].b))});
+      prior[i]=c;lo[i]=std::min(lo[i],int(c.g));hi[i]=std::max(hi[i],int(c.g));
+    }
+  }
+  for(size_t i=0;i<lo.size();++i)maxRiverRange=std::max(maxRiverRange,hi[i]-lo[i]);
+  check(maxRiverJump<=3,"millisecond river whitewater highlights remain continuous");
+  check(maxRiverRange>=40,"whitewater remains bright and dynamic instead of being suppressed");
+  std::printf("PASS actual river maximum 1ms channel step %d/255, maximum green motion range %d/255.\n",maxRiverJump,maxRiverRange);
   using Clock=std::chrono::steady_clock;auto begin=Clock::now();
   for(int k=0;k<8;++k)frame(w,1000000.+.085*(k+1));
   double ms=std::chrono::duration<double,std::milli>(Clock::now()-begin).count()/8.;

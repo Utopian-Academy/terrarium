@@ -2702,7 +2702,14 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
         float ripple = std::sin(ph + 0.7f * std::sin(ph * 0.37f + (float)(h & 7u)));
         int lift = (int)(ripple * 14.f);
         r += lift / 2; g += lift; b += lift;
-        if (ripple > 0.92f) { r += 50; g += 55; b += 50; }  // whitewater glints
+        // Whitewater builds on a crest and subsides, instead of flashing
+        // 55 channel levels when the old binary threshold was crossed.
+        // Preserve the peak tint and the existing downstream phase.
+        if (ripple > .82f) {
+          float crest = std::clamp((ripple-.82f)/.18f,0.f,1.f);
+          crest = crest*crest*(3.f-2.f*crest);
+          r += int(50.f*crest); g += int(55.f*crest); b += int(50.f*crest);
+        }
       } else if (!stillBiome) {
         // One wave model for the whole sea, depth-aware — because the thing
         // that makes water read as water is a wave SHOALING: the same swell
