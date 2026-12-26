@@ -1,4 +1,5 @@
 #pragma once
+#include <ctime>
 
 // terrarium_0.42_cloudfix.cpp
 // SDL2 ASCII-glyph terrarium with: seasons, wind, water depth (DF-ish), vivid palette,
@@ -310,6 +311,12 @@ struct Weather {
 
 struct Clouds {
   std::vector<uint8_t> field;
+  // The simulated field drives weather; display relaxes toward it without
+  // revealing coarse mutations as one-frame flashes. Empty means a raw
+  // synthetic grid (used by diagnostics); seeded worlds allocate once.
+  std::vector<uint8_t> display;
+  float displayOffX=0.f, displayOffY=0.f;
+  float displayVx=0.f, displayVy=0.f;
   float offX = 0.0f;
   float offY = 0.0f;
 
@@ -349,6 +356,9 @@ struct World {
   Weather weather;
   Clouds clouds;
   float cloudOpacity = 1.0f;
+  // Climate offsets follow a biome morph without relocating the cloud texture.
+  float cloudClimateMean = 95.f, cloudFromMean = 95.f;
+  float cloudFromOpacity = 1.f, cloudBias = 0.f, cloudFromBias = 0.f;
   Biome biome = MEADOW;
   Biome targetBiome = MEADOW;
   float biomeFade = 0.0f;
@@ -411,16 +421,18 @@ inline const VisualMotion& visualMotionAt(const World& w,double time) {
 // Cloud texture is periodic, so interpolation across its last/first cells
 // is seamless on both desktop and one-pixel LED renderers.
 inline uint8_t sampleCloudCell(const Clouds& clouds,int x,int y){
-  float fx=float(x)/float(W)*CW+clouds.offX;
-  float fy=float(y)/float(H)*CH+clouds.offY;
+  const bool presented=!clouds.display.empty();
+  const auto& field=presented?clouds.display:clouds.field;
+  float fx=float(x)/float(W)*CW+(presented?clouds.displayOffX:clouds.offX);
+  float fy=float(y)/float(H)*CH+(presented?clouds.displayOffY:clouds.offY);
   float bx=std::floor(fx),by=std::floor(fy);
   int x0=int(bx)%CW,y0=int(by)%CH;
   if(x0<0)x0+=CW;
   if(y0<0)y0+=CH;
   int x1=(x0+1)%CW,y1=(y0+1)%CH;
   float tx=fx-bx,ty=fy-by;
-  int a=clouds.field[y0*CW+x0],b=clouds.field[y0*CW+x1];
-  int c=clouds.field[y1*CW+x0],d=clouds.field[y1*CW+x1];
+  int a=field[y0*CW+x0],b=field[y0*CW+x1];
+  int c=field[y1*CW+x0],d=field[y1*CW+x1];
   return uint8_t(std::clamp((a+(b-a)*tx)*(1.f-ty)+(c+(d-c)*tx)*ty,0.f,255.f)+.5f);
 }
 
@@ -560,6 +572,31 @@ inline float g_modCC01[MOD_SLOTS] = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
 // Shared engine functions implemented in terrarium_core.cpp.
 void applyModMatrix();
 void updateModPool(World& w, int tick, int viewW, int viewH);
+// The same local-calendar snapshot supplies both season and its progress.
+struct SeasonPosition { Season season=SPRING;float phase=0.f; };
+SeasonPosition calendarSeasonPosition(const std::tm& local,int mode);
+SeasonPosition seasonPositionAt(int tick);
+inline Season previousSeason(Season s){return Season((int(s)+3)%4);}
+// Color identity follows the actual world cell, including while the camera
+// moves; time is reserved for subtle presentation animation.
+inline uint32_t stableCellVisualHash(const World& w,int x,int y){
+  return hash3(uint32_t(x),uint32_t(y),w.worldSeed);
+}
+inline float grassSway01(const VisualMotion& m,int x,int y){
+  // A coherent travelling ripple of light, not a new random bit per cell.
+  double p=.17*(double(x)-m.leafX)+.11*(double(y)-m.leafY)+double(m.waveTime)*.35;
+  return (.5f+.5f*float(std::sin(p)))*(m.strength/MAX_WIND);
+}
+inline float seasonEntryBlend(float phase){
+  float t=std::clamp(phase/.18f,0.f,1.f);
+  return t*t*(3.f-2.f*t);
+}
+// Gentle continuous annual dim (summer noon 1, winter 0.8), not a
+// repeated sawtooth that resets at the boundary.
+inline float seasonLightFactor(Season season,float phase){
+  float year=(float(season)+std::clamp(phase,0.f,1.f)-1.5f)*1.57079632679f;
+  return .90f+.10f*std::cos(year);
+}
 Season seasonAt(int tick);
 float seasonLerp(int tick);
 bool nightish(int tick);
@@ -582,6 +619,7 @@ struct Daylight {
 // 0 = off (always noon), 1 = sim ticks (one day = 8*DAY_TICKS),
 // 2 = wall clock (the vat lives in your timezone).
 extern int g_daynightMode;
+Daylight daylightForHour(float hour);
 Daylight daylightNow(int tick);
 
 // Season pacing: 0 = sim ticks (a "year" in minutes), 1 = one season per
@@ -714,6 +752,8 @@ const char* biomeName(Biome b);
 BiomeWeights weightsFor(Biome b);
 BiomeWeights lerpBiomeWeights(const BiomeWeights& a, const BiomeWeights& b, float t);
 void initClouds(Clouds& c, Rng& r, Biome b);
+void startBiomeMorph(World& world);
+void advanceBiomeMorph(World& world);
 float clamp01(float v);
 char waterFlowGlyph(const World& w, int x, int y, int tick);
 bool isWaterVisualGlyph(unsigned char c);

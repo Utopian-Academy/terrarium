@@ -169,18 +169,6 @@ void toggleMixerSoloSelection(SynthOut& synth, int menuSel) {
   applyVoiceMixer(synth);
 }
 
-void startBiomeMorph(World& world, Rng& r) {
-  world.targetBiome = (Biome)(((int)world.biome + 1) % BIOME_COUNT);
-  world.biomeMorphActive = true;
-  world.biomeMorphT = 0.0f;
-  world.bwFrom = world.bw;
-  world.bwTo = weightsFor(world.targetBiome);
-  world.biome = world.targetBiome;
-  initClouds(world.clouds, r, world.biome);
-  world.biomeFadeDir = 0;
-  world.biomeFade = 0.0f;
-}
-
 void stepSimulationOnce(World& world, Rng& r, std::string& banner, int& tick,
                         SynthOut& synth, int& heldNote, int& heldNote2,
                         int& heldNote3, int rootKey, ScaleType scaleType,
@@ -193,32 +181,6 @@ void stepSimulationOnce(World& world, Rng& r, std::string& banner, int& tick,
   // reaches the micro-event block; drain here so the queue can never grow
   // without bound when audio is off.
   g_stepEvents.clear();
-}
-
-void advanceBiomeFade(World& world, Rng& r) {
-  // Gradually blend growth weights toward the target biome after a morph.
-  // Without this, pressing B changed the biome label but the world kept
-  // growing with the old biome's weights until the next reseed.
-  if (world.biomeMorphActive) {
-    world.biomeMorphT = std::min(1.0f, world.biomeMorphT + 0.0025f);
-    world.bw = lerpBiomeWeights(world.bwFrom, world.bwTo, world.biomeMorphT);
-    if (world.biomeMorphT >= 1.0f) {
-      world.biomeMorphActive = false;
-      world.bw = world.bwTo;
-    }
-  }
-
-  if (world.biomeFadeDir == 0) return;
-
-  world.biomeFade += 0.02f * (float)world.biomeFadeDir;
-  if (world.biomeFade >= 1.0f) {
-    world.biomeFade = 0.0f;
-    world.biomeFadeDir = 0;
-    seedWorld(world, r, world.targetBiome);
-  } else if (world.biomeFade <= 0.0f) {
-    world.biomeFade = 0.0f;
-    world.biomeFadeDir = 0;
-  }
 }
 
 void followSelectedAgent(const World& world) {

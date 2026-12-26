@@ -20,7 +20,7 @@ char renderCharAt(const World& world, int x, int y, int tick);
 RGB baseBgFor(const World& world, int x, int y, int tick, Season season,
               float seasonBlend);
 RGB fgForChar(const World& world, char glyph, Season season, float seasonBlend,
-              int tick, int x, int y);
+              int tick, int x, int y, float seasonLight=-1.f);
 void applyCloudShadow(RGB& bg, uint8_t cloudVal);
 // Day/night grade: brightness from d.level (floor 0.38 — moonlit, not
 // black), warm/cool tint from d.warm. Smooth by construction.

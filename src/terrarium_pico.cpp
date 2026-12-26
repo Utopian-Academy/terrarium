@@ -19,6 +19,7 @@
 #include "terrarium_pixelview.hpp"
 
 #include <SDL.h>
+#include <array>
 
 #ifndef _WIN32
 // Kiosk remote control (no keyboard attached): SIGUSR1 = reseed,
@@ -230,7 +231,8 @@ int main(int argc, char** argv) {
   Rng rng(seed);
   World world;
   world.island = opt.island;
-  seedWorld(world, rng, opt.biome);
+  // Calibration is a static hardware alignment target, not a world preview.
+  if (!opt.calibrate) seedWorld(world, rng, opt.biome);
 
   bool running = true, paused = false, dirty = true;
   int tick = 0, tps = opt.tps;
@@ -243,13 +245,32 @@ int main(int argc, char** argv) {
   int nextTick = 0;
   bool panning = false;
   double panStart = 0.0;
+  // The dissolve follows displayed active time, not elapsed wall time
+  // while paused. Keep the last presented phase through manual steps.
+  double panLastFrame = 0.0;
   Uint32 lastDriftMs = SDL_GetTicks();
   const float kPanSec = 28.f;
+  // Effective geometry and animation clock of the last uploaded frame.
+  int lastPanelN = -1, lastPanelX = 0, lastPanelY = 0;
+  double lastFrameAnimT = 0.0;
 
 #ifndef _WIN32
   std::signal(SIGUSR1, onControlSignal);
   std::signal(SIGUSR2, onControlSignal);
 #endif
+
+  // A deliberate world selection supersedes an in-flight automatic voyage.
+  // Otherwise the stale destination would replace the newly selected world.
+  auto selectWorld = [&](Biome biome) {
+    if (panning) {
+      panning = false;
+      lastDriftMs = SDL_GetTicks();
+    }
+    rng = Rng(++seed);
+    seedWorld(world, rng, biome);
+    tick = 0;
+    dirty = true;
+  };
 
   auto doTick = [&]() {
     step(world, rng, banner, tick);
@@ -279,42 +300,52 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
     if (g_sigReseed) {  // same as the 'r' key
       g_sigReseed = 0;
-      rng = Rng(++seed);
-      seedWorld(world, rng, world.biome);
-      tick = 0;
-      dirty = true;
+      if (!opt.calibrate) {
+        selectWorld(world.biome);
+      }
     }
     if (g_sigNextBiome) {  // same as the 'b' key
       g_sigNextBiome = 0;
-      Biome nb = (Biome)(((int)world.biome + 1) % BIOME_COUNT);
-      rng = Rng(++seed);
-      seedWorld(world, rng, nb);
-      tick = 0;
-      dirty = true;
+      if (!opt.calibrate) {
+        Biome nb = (Biome)(((int)world.biome + 1) % BIOME_COUNT);
+        selectWorld(nb);
+      }
     }
 #endif
+    bool repaint = false;
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
       if (ev.type == SDL_QUIT) running = false;
+      if (ev.type == SDL_WINDOWEVENT &&
+          (ev.window.event == SDL_WINDOWEVENT_EXPOSED ||
+           ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+           ev.window.event == SDL_WINDOWEVENT_RESIZED ||
+           ev.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED)) repaint = true;
       if (ev.type != SDL_KEYDOWN) continue;
+      if (opt.calibrate) {
+        if (ev.key.keysym.sym == SDLK_ESCAPE || ev.key.keysym.sym == SDLK_q)
+          running = false;
+        continue;
+      }
       switch (ev.key.keysym.sym) {
         case SDLK_ESCAPE: case SDLK_q: running = false; break;
-        case SDLK_SPACE: paused = !paused; break;
+        case SDLK_SPACE:
+          if (paused && panning) {
+            // Resume from the last displayed dissolve phase, including
+            // any interval between the last frame and the pause key.
+            panStart += visualSeconds() - panLastFrame;
+          }
+          paused = !paused;
+          break;
         case SDLK_PERIOD: if (paused) doTick(); break;
         case SDLK_LEFTBRACKET: if (tps > 1) --tps; break;
         case SDLK_RIGHTBRACKET: if (tps < 240) ++tps; break;
         case SDLK_r:
-          rng = Rng(++seed);
-          seedWorld(world, rng, world.biome);
-          tick = 0;
-          dirty = true;
+          selectWorld(world.biome);
           break;
         case SDLK_b: {
           Biome nb = (Biome)(((int)world.biome + 1) % BIOME_COUNT);
-          rng = Rng(++seed);
-          seedWorld(world, rng, nb);
-          tick = 0;
-          dirty = true;
+          selectWorld(nb);
           break;
         }
         default: break;
@@ -328,13 +359,14 @@ int main(int argc, char** argv) {
 
     Uint32 now = SDL_GetTicks();
     const Uint32 msPerTick = (Uint32)(1000 / std::max(1, tps));
-    if (!paused && now - lastTickMs >= msPerTick) {
+    if (!running) break;
+    if (!opt.calibrate && !paused && now - lastTickMs >= msPerTick) {
       lastTickMs = now;
       doTick();
     }
 
     // Voyage: time to set sail for a new biome?
-    if (opt.driftMin > 0 && !panning && !paused &&
+    if (!opt.calibrate && opt.driftMin > 0 && !panning && !paused &&
         now - lastDriftMs >= (Uint32)opt.driftMin * 60000u) {
       static const struct { Biome b; bool isl; } stops[] = {
           {MEADOW, false},  {WETLAND, false},  {ALPINE, false},
@@ -355,7 +387,7 @@ int main(int argc, char** argv) {
       seedWorld(nextWorld, rng, stops[pick].b);
       nextTick = 0;
       panning = true;
-      panStart = visualSeconds();
+      panStart = panLastFrame = visualSeconds();
     }
 
     // Water motion and fireflies run on wall-clock time: repaint ~12fps
@@ -365,7 +397,7 @@ int main(int argc, char** argv) {
     // Every biome now has day and night ambient life (butterflies, surf,
     // fireflies, aurora, shimmer...), so always repaint ~12fps. (A Pi
     // Zero 1 build could re-gate this; the Zero 2 kiosk doesn't blink.)
-    if (!paused && now - lastAnimMs >= 85) {
+    if (!opt.calibrate && !paused && now - lastAnimMs >= 85) {
       lastAnimMs = now;
       dirty = true;
     }
@@ -375,24 +407,31 @@ int main(int argc, char** argv) {
     profTickMs += profT2 - profT1;
 #endif
 
-    if (dirty) {
-      // Panel geometry, re-read every frame: ~/.terrarium-panel lets the
-      // kiosk be aligned against the live disc (a diameter there takes over
-      // the whole geometry, offsets included).
-      PanelGeom pg = displayPanel();
-      const int panelN =
-          std::clamp(pg.diameter > 0 ? pg.diameter
-                                     : (opt.panel > 0 ? opt.panel : std::min(W, H)),
-                     8, std::min(W, H));
-      const int panelX = (pg.diameter > 0) ? pg.offX : opt.panelX;
-      const int panelY = (pg.diameter > 0) ? pg.offY : opt.panelY;
+    // Poll live geometry while idle, including a paused world. The getter
+    // caches disk reads, so idle checking does not redraw every loop.
+    const bool pollGeometry = dirty || repaint || paused || opt.calibrate;
+    PanelGeom pg;
+    if (pollGeometry) pg = displayPanel();
+    const int panelN =
+        std::clamp(pg.diameter > 0 ? pg.diameter
+                                   : (opt.panel > 0 ? opt.panel : std::min(W, H)),
+                   8, std::min(W, H));
+    const int panelX = (pg.diameter > 0) ? pg.offX : opt.panelX;
+    const int panelY = (pg.diameter > 0) ? pg.offY : opt.panelY;
+    if (pollGeometry &&
+        (panelN != lastPanelN || panelX != lastPanelX || panelY != lastPanelY))
+      repaint = true;
+    if (dirty || repaint) {
       const int cropX = (W - panelN) / 2;
       const int cropY = (H - panelN) / 2;
 
       void* pixels = nullptr;
       int pitch = 0;
-      if (SDL_LockTexture(frame, nullptr, &pixels, &pitch) == 0) {
-        double animT = visualSeconds();
+      const bool uploaded = SDL_LockTexture(frame, nullptr, &pixels, &pitch) == 0;
+      if (uploaded) {
+        // Geometry/expose events alone repaint the current presentation;
+        // they must not advance a frozen wave, cloud or voyage phase.
+        double animT = dirty ? visualSeconds() : lastFrameAnimT;
         // The camera is ALWAYS 1:1. There used to be a gentle push-in across
         // the crossing — a nice idea on a screen, a bad one here. A 1.10x
         // zoom on a 140-cell panel lands every cell between two LEDs, so all
@@ -404,7 +443,8 @@ int main(int argc, char** argv) {
         // Voyage crossing progress, 0..1 (see the dissolve below).
         float panT = 0.f;
         if (panning) {
-          float p = (animT - panStart) / kPanSec;
+          if (!paused) panLastFrame = animT;
+          float p = (panLastFrame - panStart) / kPanSec;
           if (p >= 1.f) {
             world = std::move(nextWorld);
             tick = nextTick;
@@ -415,31 +455,63 @@ int main(int argc, char** argv) {
           }
         }
 
-        // Pass 1: render each visible world at crisp 1:1 into buffers.
-        static std::vector<uint32_t> baseA((size_t)W * H), baseB((size_t)W * H);
-        for (int y = 0; y < H; ++y)
-          for (int x = 0; x < W; ++x)
-            baseA[(size_t)y * W + x] = cellColor(world, x, y, tick, animT);
-        if (panning)
-          for (int y = 0; y < H; ++y)
-            for (int x = 0; x < W; ++x)
-              baseB[(size_t)y * W + x] = cellColor(nextWorld, x, y, nextTick, animT);
+        // Only the centred source rectangle is presented. On a round
+        // panel, narrow each row to the visible disc as well; all omitted
+        // cells stay black in the texture and the full ecology still ticks.
+        // Conservatively pad the span by rounding outwards; the same exact
+        // radial test below remains authoritative at the anti-aliased rim.
+        const float ccX = float(cropX) + float(panelN - 1) * .5f;
+        const float ccY = float(cropY) + float(panelN - 1) * .5f;
+        const float rad = float(panelN) * .5f;
+        std::array<int,H> rowFirst{}, rowLast{};
+        for (int y=cropY; y<cropY+panelN; ++y) {
+          rowFirst[y]=cropX;rowLast[y]=cropX+panelN;
+          if (opt.circle) {
+            const float dy=float(y)-ccY;
+            const float extent=std::sqrt(std::max(0.f,rad*rad-dy*dy));
+            rowFirst[y]=std::max(cropX,int(std::floor(ccX-extent)));
+            rowLast[y]=std::min(cropX+panelN,int(std::ceil(ccX+extent))+1);
+          }
+        }
 
-        // The disc only shows a `panelN`-cell square of the world, taken from
-        // the middle; the circle mask is measured against THAT, not the
-        // compiled world size, so a world built larger than the panel can be
-        // aligned live (see resolvePanel above).
-        const float cc = (float)cropX + (float)(panelN - 1) * 0.5f;
-        const float rad = (float)panelN * 0.5f;
+        // Render each world in its own pass (the shared sky/sea frame
+        // caches must not bounce back and forth between worlds per cell).
+        static std::vector<uint32_t> baseA, baseB;
+        if (!opt.calibrate) {
+          baseA.resize((size_t)W * H);
+          for (int y=cropY; y<cropY+panelN; ++y)
+            for (int x=rowFirst[y]; x<rowLast[y]; ++x)
+              baseA[(size_t)y * W + x] = cellColor(world, x, y, tick, animT);
+          if (panning) {
+            baseB.resize((size_t)W * H);
+            for (int y=cropY; y<cropY+panelN; ++y)
+              for (int x=rowFirst[y]; x<rowLast[y]; ++x)
+                baseB[(size_t)y * W + x] = cellColor(nextWorld, x, y, nextTick, animT);
+          }
+        }
+
         for (int y = 0; y < H; ++y) {
           uint32_t* row = (uint32_t*)((uint8_t*)pixels + y * pitch);
-          for (int x = 0; x < W; ++x) {
-            uint32_t px;
-            if (opt.calibrate) {
-              px = calibrationPixel(x, y, cropX, cropY, panelN);
-              row[x] = px;
-              continue;
+          if (opt.calibrate) {
+            for (int x=0;x<W;++x)row[x]=calibrationPixel(x,y,cropX,cropY,panelN);
+            continue;
+          }
+          // Streaming texture contents are not retained on lock; initialize
+          // all omitted pixels so no backend can expose stale raster data.
+          if (y<cropY || y>=cropY+panelN) {
+            std::fill(row,row+W,0xFF000000u);
+            continue;
+          }
+          std::fill(row,row+rowFirst[y],0xFF000000u);
+          std::fill(row+rowLast[y],row+W,0xFF000000u);
+          for (int x=rowFirst[y];x<rowLast[y];++x) {
+            float dist=0.f;
+            if (opt.circle) {
+              const float dx=float(x)-ccX,dy=float(y)-ccY;
+              dist=std::sqrt(dx*dx+dy*dy);
+              if (dist>rad) { row[x]=0xFF000000u; continue; }
             }
+            uint32_t px;
             if (!panning) {
               px = baseA[(size_t)y * W + x];
             } else {
@@ -475,10 +547,6 @@ int main(int argc, char** argv) {
               px = 0xFF000000u | (mix(16) << 16) | (mix(8) << 8) | mix(0);
             }
             if (opt.circle) {
-              float dx = (float)x - cc;
-              float dy = (float)y - ((float)cropY + (float)(panelN - 1) * 0.5f);
-              float dist = std::sqrt(dx * dx + dy * dy);
-              if (dist > rad) { row[x] = 0xFF000000u; continue; }
               if (dist > rad - 1.5f) {
                 float f = (rad - dist) / 1.5f;
                 uint32_t r8 = (uint32_t)(((px >> 16) & 0xFF) * f);
@@ -491,6 +559,7 @@ int main(int argc, char** argv) {
           }
         }
         SDL_UnlockTexture(frame);
+        lastFrameAnimT = animT;
       }
       SDL_RenderClear(ren);
       SDL_Rect src{cropX, cropY, panelN, panelN};
@@ -504,7 +573,10 @@ int main(int argc, char** argv) {
         SDL_RenderCopy(ren, frame, &src, nullptr);
       }
       SDL_RenderPresent(ren);
-      dirty = false;
+      dirty = !uploaded;
+      if (uploaded) {
+        lastPanelN = panelN; lastPanelX = panelX; lastPanelY = panelY;
+      }
 
       char title[200];
       if (opt.calibrate) {
@@ -527,7 +599,7 @@ int main(int argc, char** argv) {
 #endif
 
     // Sleep the rest of the tick away; the Pi has no cycles to burn on spin.
-    SDL_Delay(paused ? 40 : 15);
+    SDL_Delay((opt.calibrate || paused) ? 40 : 15);
 
 #ifdef TERRA_PICO_PROF
     // Rough section accounting for perf debugging (enabled via

@@ -49,60 +49,73 @@ static int countNeighborsWater(const Water& w, int x, int y) {
 
 int g_seasonMode = 0;  // 0 = sim ticks, 1 = one season per real day, 2 = calendar
 
-static void localNow(std::tm& lt) {
-  std::time_t now = std::time(nullptr);
+static std::time_t localNow(std::tm& lt) {
+  // Wall-clock modes are queried from many pixels. Refresh the civil
+  // calendar once per second per thread, not through localtime per cell.
+  std::time_t now=std::time(nullptr);
+  thread_local std::time_t last{};
+  thread_local std::tm cached{};
+  thread_local bool ready=false;
+  if(!ready||last!=now){
 #ifdef _WIN32
-  localtime_s(&lt, &now);
+    localtime_s(&cached,&now);
 #else
-  localtime_r(&now, &lt);
+    localtime_r(&now,&cached);
 #endif
+    last=now;ready=true;
+  }
+  lt=cached;return now;
 }
 
-Season seasonAt(int tick) {
-  if (g_seasonMode == 1) {
-    // One season per real day: a four-day year, aligned to local midnight.
-    return (Season)((std::time(nullptr) / 86400) % 4);
-  }
-  if (g_seasonMode == 2) {
-    std::tm lt{}; localNow(lt);
-    int m = lt.tm_mon;  // 0=Jan; northern-hemisphere calendar
-    if (m == 11 || m <= 1) return WINTER;
-    if (m <= 4) return SPRING;
-    if (m <= 7) return SUMMER;
-    return AUTUMN;
-  }
-  return (Season)((tick / SEASON_TICKS) % 4);
+static bool leapYear(int y){return y%4==0&&(y%100!=0||y%400==0);}
+static int daysInMonth(int y,int m){
+  constexpr int days[]={31,28,31,30,31,30,31,31,30,31,30,31};
+  return days[m]+(m==1&&leapYear(y)?1:0);
 }
-
-float seasonLerp(int tick) {
-  if (g_seasonMode == 1) {
-    std::tm lt{}; localNow(lt);
-    return ((float)lt.tm_hour * 3600.f + (float)lt.tm_min * 60.f +
-            (float)lt.tm_sec) / 86400.f;
-  }
-  if (g_seasonMode == 2) {
-    std::tm lt{}; localNow(lt);
-    int m = lt.tm_mon;
-    int intoSeason = (m == 11) ? 0 : ((m + 1) % 3);  // months into the season
-    return ((float)intoSeason + (float)(lt.tm_mday - 1) / 31.f) / 3.f;
-  }
-  return float(tick % SEASON_TICKS) / float(SEASON_TICKS);
+static int64_t daysAtYearStart(int y){
+  // Gregorian civil-day number relative to 1970, independent of UTC
+  // offset/DST. Local midnight drives both the daily season and its phase.
+  auto leaps=[](int64_t v){return v/4-v/100+v/400;};
+  return int64_t(y-1970)*365+leaps(y-1)-leaps(1969);
 }
+SeasonPosition calendarSeasonPosition(const std::tm& lt,int mode){
+  int y=lt.tm_year+1900,m=std::clamp(lt.tm_mon,0,11);
+  int day=std::clamp(lt.tm_mday,1,daysInMonth(y,m));
+  float dayPhase=std::clamp((float(lt.tm_hour)*3600.f+float(lt.tm_min)*60.f+
+                            float(lt.tm_sec))/86400.f,0.f,1.f);
+  if(mode==1){
+    int64_t n=daysAtYearStart(y)+day-1;
+    for(int i=0;i<m;++i)n+=daysInMonth(y,i);
+    return {Season((n%4+4)%4),dayPhase};
+  }
+  Season s=(m==11||m<=1)?WINTER:m<=4?SPRING:m<=7?SUMMER:AUTUMN;
+  int into=(m==11)?0:((m+1)%3);
+  return {s,(float(into)+(float(day-1)+dayPhase)/float(daysInMonth(y,m)))/3.f};
+}
+SeasonPosition seasonPositionAt(int tick){
+  if(g_seasonMode==1||g_seasonMode==2){
+    std::tm lt{};const std::time_t now=localNow(lt);
+    thread_local std::time_t last{};
+    thread_local int mode=-1;
+    thread_local SeasonPosition cached{};
+    if(mode!=g_seasonMode||last!=now){
+      cached=calendarSeasonPosition(lt,g_seasonMode);last=now;mode=g_seasonMode;
+    }
+    return cached;
+  }
+  return {Season((tick/SEASON_TICKS)%4),float(tick%SEASON_TICKS)/float(SEASON_TICKS)};
+}
+Season seasonAt(int tick){return seasonPositionAt(tick).season;}
+float seasonLerp(int tick){return seasonPositionAt(tick).phase;}
 bool nightish(int tick) { return daylightNow(tick).level < 0.35f; }
 
 int g_daynightMode = 1;
 
 Daylight daylightNow(int tick) {
   float hour;
-  if (g_daynightMode == 2) {
-    std::time_t now = std::time(nullptr);
-    std::tm lt{};
-#ifdef _WIN32
-    localtime_s(&lt, &now);
-#else
-    localtime_r(&now, &lt);
-#endif
-    hour = (float)lt.tm_hour + (float)lt.tm_min / 60.0f;
+  if(g_daynightMode==2){
+    std::tm lt{};localNow(lt);
+    hour=float(lt.tm_hour)+float(lt.tm_min)/60.f+float(lt.tm_sec)/3600.f;
   } else if (g_daynightMode == 1) {
     // One full day = 8*DAY_TICKS (24 minutes at 5 tps). Start mid-morning
     // so a fresh vat opens in daylight.
@@ -113,6 +126,11 @@ Daylight daylightNow(int tick) {
     return {1.0f, 0.0f};
   }
 
+  return daylightForHour(hour);
+}
+
+Daylight daylightForHour(float hour){
+  if(hour<0.f||hour>=24.f){hour=std::fmod(hour,24.f);if(hour<0.f)hour+=24.f;}
   auto smooth = [](float x) {
     x = x < 0.f ? 0.f : (x > 1.f ? 1.f : x);
     return x * x * (3.f - 2.f * x);
@@ -129,8 +147,10 @@ Daylight daylightNow(int tick) {
     d.warm = 0.8f * (1.f - std::fabs((hour - 6.75f) / 1.75f));   // sunrise gold
   else if (hour >= 17.5f && hour < 22.f)
     d.warm = 1.0f * (1.f - std::fabs((hour - 19.75f) / 2.25f));  // sunset amber
-  else if (d.level <= 0.f)
-    d.warm = -0.6f;                                              // moonlight
+  else if(hour<5.f)
+    d.warm=-.6f*(1.f-smooth(hour-4.f)); // moonlight to blue hour, no jump
+  else if(hour>=22.f)
+    d.warm=-.6f*smooth(hour-22.f);     // blue hour to moonlight
   return d;
 }
 
@@ -898,10 +918,21 @@ static inline bool blocksEntity(char terrain, uint8_t waterDepth) {
   return false;
 }
 
-void initClouds(Clouds& c, Rng& r, Biome b) {
+static float biomeCloudMean(Biome b) {
   float base = (b==WETLAND) ? 110.f : (b==ALPINE ? 80.f : 95.f);
   if (b==ALIEN) base = 105.f;
   if (b==TROPICAL) base = 92.f;
+  return base;
+}
+static float biomeCloudOpacity(Biome b) {
+  return b==TROPICAL ? .40f : b==DESERT ? .35f : b==ALIEN ? .75f : 1.f;
+}
+static float biomeCloudBias(Biome b) {
+  return b==TROPICAL ? 35.f : b==DESERT ? 25.f : 0.f;
+}
+
+void initClouds(Clouds& c, Rng& r, Biome b) {
+  float base = biomeCloudMean(b);
   for (int y=0; y<CH; ++y) for (int x=0; x<CW; ++x) {
     float n = r.u01();
     int v = int(base + (n-0.5f)*120.f);
@@ -909,6 +940,51 @@ void initClouds(Clouds& c, Rng& r, Biome b) {
   }
   c.offX = r.u01() * CW;
   c.offY = r.u01() * CH;
+  c.display = c.field;
+  c.displayOffX = c.offX;
+  c.displayOffY = c.offY;
+  c.displayVx = c.displayVy = 0.f;
+}
+
+// The B key changes ecology gradually; it is not a newly seeded world.
+void startBiomeMorph(World& w) {
+  w.targetBiome = Biome((int(w.biome) + 1) % BIOME_COUNT);
+  w.biomeMorphActive = true;
+  w.biomeMorphT = 0.f;
+  w.bwFrom = w.bw;
+  w.bwTo = weightsFor(w.targetBiome);
+  w.cloudFromMean = w.cloudClimateMean;
+  w.cloudFromOpacity = w.cloudOpacity;
+  w.cloudFromBias = w.cloudBias;
+  w.biome = w.targetBiome;
+  w.biomeFadeDir = 0;
+  w.biomeFade = 0.f;
+}
+
+void advanceBiomeMorph(World& w) {
+  if (!w.biomeMorphActive) return;
+  // Forty-two simulation ticks (~7 seconds at default speed). Pausing
+  // freezes the transition, and rendering faster cannot accelerate it.
+  w.biomeMorphT = std::min(1.f, w.biomeMorphT + 1.f/42.f);
+  if (w.biomeMorphT > 1.f - 0.00001f) w.biomeMorphT = 1.f;
+  float t = w.biomeMorphT;
+  t = t*t*(3.f-2.f*t);
+  auto blend = [t](float a,float b){return a+(b-a)*t;};
+  w.bw = lerpBiomeWeights(w.bwFrom,w.bwTo,t);
+
+  const float density = blend(w.cloudFromMean,biomeCloudMean(w.targetBiome));
+  const int delta = int(std::lround(density))-int(std::lround(w.cloudClimateMean));
+  // Only shift density (at most a couple of integer levels per tick).
+  // Preserve the evolved cloud shape, advective offsets, and RNG stream.
+  if (delta) for (auto& c : w.clouds.field) c=clampU8(int(c)+delta);
+  w.cloudClimateMean = density;
+  w.cloudBias = blend(w.cloudFromBias,biomeCloudBias(w.targetBiome));
+  if (g_weatherMode != 1 || !liveWeatherNow().valid)
+    w.cloudOpacity = blend(w.cloudFromOpacity,biomeCloudOpacity(w.targetBiome));
+  if (w.biomeMorphT >= 1.f) {
+    w.biomeMorphActive = false;
+    w.bw = w.bwTo;
+  }
 }
 
 static void blurClouds(Clouds& c) {
@@ -955,6 +1031,27 @@ static void evolveClouds(Clouds& c, Rng& r, const Wind& w, const Weather& we, in
     }
   }
   if (tick % 23 == 0) blurClouds(c);
+
+  // Display-only smoothing: keep every ecological update and RNG draw
+  // exactly as before, but relax toward the target in coarse-grid space.
+  // Advance once per sim tick, not once per rendered frame. No allocation.
+  if (!c.display.empty()) {
+    for (size_t i=0; i<c.field.size(); ++i) {
+      const int delta=int(c.field[i])-int(c.display[i]);
+      const int magnitude=(std::abs(delta)+3)/4;
+      c.display[i]=uint8_t(int(c.display[i])+(delta<0?-magnitude:magnitude));
+    }
+    // Drift has inertia: a sudden gust/reversal accelerates the existing
+    // cloud sheet, rather than applying the new velocity in one tick.
+    c.displayVx += (speed*float(w.dx)-c.displayVx)*.25f;
+    c.displayVy += (speed*float(w.dy)-c.displayVy)*.25f;
+    c.displayOffX += c.displayVx;
+    c.displayOffY += c.displayVy;
+    if (c.displayOffX<0) c.displayOffX+=CW;
+    if (c.displayOffX>=CW) c.displayOffX-=CW;
+    if (c.displayOffY<0) c.displayOffY+=CH;
+    if (c.displayOffY>=CH) c.displayOffY-=CH;
+  }
 }
 
 static float avgCloud(const Clouds& c) {
@@ -1487,10 +1584,9 @@ w.biome = biome;
   w.weather = Weather{};
   w.clouds = Clouds{};
   initClouds(w.clouds, r, biome);
-  w.cloudOpacity = 1.0f;
-  if (biome==TROPICAL) w.cloudOpacity = 0.40f;
-  if (biome==DESERT)   w.cloudOpacity = 0.35f;
-  if (biome==ALIEN)    w.cloudOpacity = 0.75f;
+  w.cloudOpacity = w.cloudFromOpacity = biomeCloudOpacity(biome);
+  w.cloudClimateMean = w.cloudFromMean = biomeCloudMean(biome);
+  w.cloudBias = w.cloudFromBias = biomeCloudBias(biome);
   genHeight(w, (uint32_t)r.i(0, 0x7fffffff));
   // Biome-specific base terrain + sea level shaping
   if (biome == DESERT) {
@@ -3151,6 +3247,7 @@ static void maybeSpawnAncientTree(World& w, Rng& r) {
 
 // ---------------- Step ----------------
 void step(World& w, Rng& r, std::string& banner, int tick) {
+  advanceBiomeMorph(w);
   clearOverlay(w);
   // keep the Legendary Couple in play
   ensureLegendaryCouple(w, r);

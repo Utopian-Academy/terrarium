@@ -25,12 +25,10 @@ void adjustMixerLevel(SynthOut& synth, int menuSel, float delta);
 void toggleMixerMuteSelection(SynthOut& synth, int menuSel);
 void toggleMixerSoloSelection(SynthOut& synth, int menuSel);
 
-void startBiomeMorph(World& world, Rng& r);
 void stepSimulationOnce(World& world, Rng& r, std::string& banner, int& tick,
                         SynthOut& synth, int& heldNote, int& heldNote2,
                         int& heldNote3, int rootKey, ScaleType scaleType,
                         const std::vector<MidiParam>& params);
-void advanceBiomeFade(World& world, Rng& r);
 void followSelectedAgent(const World& world);
 void handleWorldClick(World& world, Rng& r, const Layout& layout,
                       int mouseX, int mouseY);

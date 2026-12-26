@@ -1,5 +1,65 @@
 # Terrarium changes
 
+## Unreleased — paused Pico geometry presentation
+
+Live geometry and window exposure repaint the last displayed phase even
+while paused. See [actual SDL regression](docs/PICO_PAUSED_GEOMETRY.md).
+
+## Unreleased — desktop ripple expiry
+
+Invalidate a cached distorted frame once the final click ripple expires, even
+when paused. See [actual SDL regression](docs/DESKTOP_RIPPLE_CACHE.md).
+
+## Unreleased — deliberate Pico voyage selection
+
+Manual reseed and biome controls cancel a stale in-flight voyage, then
+restart its automatic interval. See [actual SDL regression](docs/PICO_VOYAGE_MANUAL_SELECTION.md).
+
+## Unreleased — paused voyage continuity
+
+Keep Pico voyage dissolve at the last displayed phase during pauses and
+single-steps instead of jumping to the destination after elapsed wall time.
+See [actual phase regression](docs/PICO_VOYAGE_PAUSE_CONTINUITY.md).
+
+## Unreleased — visible Pico raster
+
+Shade only the panel crop and conservative disc spans, retaining full world
+simulation and exact circle-rim pixels. See [measured comparison](docs/PICO_VISIBLE_RASTER.md).
+
+## Unreleased — idle Pico calibration
+
+The hardware alignment target redraws only on effective geometry/expose
+changes instead of rendering the hidden ecosystem. Live panel edits remain
+responsive. See [actual SDL comparison](docs/PICO_CALIBRATION_IDLE.md).
+
+## Unreleased — natural deep-water sun glitter
+
+Stagger and fade slope-responsive sun glints instead of reselection flashes.
+See [measured continuity](docs/OCEAN_GLITTER_CONTINUITY.md).
+
+## Unreleased — flowing river highlights
+
+Ease river whitewater glints along the existing ripple crest instead of
+flashing the full highlight in one frame. See [measured continuity](docs/RIVER_HIGHLIGHT_CONTINUITY.md).
+
+## Unreleased — natural cloud weather
+
+Relax the coarse cloud image toward its evolving density and ease ground
+cloud drift through wind reversals, preserving ecological weather and MIDI.
+See [measured continuity and scope](docs/CLOUD_WEATHER_ELEGANCE.md).
+
+## Unreleased — seamless biome cloud morphs
+
+The B key preserves advective cloud coordinates and texture, retargets opacity
+and density smoothly in simulation time, and no longer modifies the RNG on keypress.
+See [reproduction, bounds and entrypoint tests](docs/BIOME_CLOUD_CONTINUITY.md).
+
+## Unreleased — gentle seasonal light and flora
+
+Smooth foliage, ice, day/night and desktop seasonal light at calendar edges;
+local-midnight alignment, stable world-cell flora colors and soft coherent
+wind highlights. See [reproductions and tests](docs/NATURAL_TRANSITIONS.md).
+
 ## Unreleased — continuous waves and cloud motion
 
 Fixed the abrupt global wave/cloud position jump on wind reversals, with
