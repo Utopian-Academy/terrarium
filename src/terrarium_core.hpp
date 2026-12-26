@@ -471,17 +471,6 @@ struct StepEvent {
   char glyph='?';
   float strength=1.f; // 1..2 (for shove etc)
 };
-inline std::vector<StepEvent> g_stepEvents;
-
-inline int g_zoom = 1;
-inline int g_inspectIdx = -1;       // selected agent index
-inline bool g_followInspect = false; // camera follows selected agent when true
-
-inline int g_camX = 0;
-inline int g_camY = 0;
-inline std::vector<Ripple> g_ripples;
-inline AleaWeights g_alea;
-
 static constexpr int MOD_N = 70;
 inline const char* g_modName[MOD_N] = {
   "water_view", "plants_view", "overlay_view", "agents_view", "agent_speed",
@@ -505,7 +494,6 @@ inline const char* g_modName[MOD_N] = {
   // The sky. Appended, never inserted.
   "sky_traffic", "sky_wonder"
 };
-inline float g_modVal[MOD_N] = {0};
 
 // --- Mod Matrix ---
 enum ModDest : int {
@@ -543,31 +531,71 @@ struct ModMap {
   int cc=1;           // DEST_MIDI_CC only: which controller to drive (0..127)
 };
 static constexpr int MOD_SLOTS=12;
-inline ModMap g_modMap[MOD_SLOTS];
+// All mutable engine controls and modulation history belong to one vat.
+// Standalone retains one default control context; a plugin binds its own
+// context on the calling thread for the duration of a callback. No state
+// copying, locks or allocation are needed to switch instances.
+struct TerrariumCoreState {
+  std::vector<StepEvent> stepEvents;
+  int zoom=1,inspectIdx=-1;
+  bool followInspect=false;
+  int camX=0,camY=0;
+  std::vector<Ripple> ripples;
+  AleaWeights alea;
+  float modVal[MOD_N]={0};
+  ModMap modMap[MOD_SLOTS];
+  int modScroll=0,mmSel=0,mmField=0;
+  float cc11Expr=1.f,cc74Bright=.5f,pan01=.5f;
+  float porta01[NUM_VOICES]={0.f,0.f,0.f};
+  float modCC01[MOD_SLOTS]={-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
+  int modCCLastSent[MOD_SLOTS]={-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
+  int daynightMode=1,seasonMode=0,weatherMode=0;
+  float prevWater=0,prevPlant=0,prevStress=0,prevHunger=0,prevThirst=0,
+        prevFat=0,prevHealth=0,prevPanic=0;
+  float prevMod[MOD_N]={0};
+};
+inline TerrariumCoreState terrariumDefaultCore;
+inline thread_local TerrariumCoreState* terrariumBoundCore=&terrariumDefaultCore;
+inline TerrariumCoreState& terrariumCore(){return *terrariumBoundCore;}
+class TerrariumCoreScope {
+public:
+  explicit TerrariumCoreScope(TerrariumCoreState& state) noexcept
+    : before_(terrariumBoundCore){terrariumBoundCore=&state;}
+  ~TerrariumCoreScope(){terrariumBoundCore=before_;}
+  TerrariumCoreScope(const TerrariumCoreScope&)=delete;
+  TerrariumCoreScope& operator=(const TerrariumCoreScope&)=delete;
+private: TerrariumCoreState* before_;
+};
 
-// True when any enabled mod-matrix slot targets `dest`. Used to give the
-// matrix full authority over a destination: the built-in animated automation
-// must yield instead of overwriting the matrix's CC values.
+// Keep the standalone's public lvalue names while moving ownership to the
+// active context. Only this compatibility layer knows about binding.
+#define g_stepEvents (terrariumCore().stepEvents)
+#define g_zoom (terrariumCore().zoom)
+#define g_inspectIdx (terrariumCore().inspectIdx)
+#define g_followInspect (terrariumCore().followInspect)
+#define g_camX (terrariumCore().camX)
+#define g_camY (terrariumCore().camY)
+#define g_ripples (terrariumCore().ripples)
+#define g_alea (terrariumCore().alea)
+#define g_modVal (terrariumCore().modVal)
+#define g_modMap (terrariumCore().modMap)
+#define g_g_modScroll (terrariumCore().modScroll)
+#define g_g_mmSel (terrariumCore().mmSel)
+#define g_g_mmField (terrariumCore().mmField)
+#define g_cc11Expr (terrariumCore().cc11Expr)
+#define g_cc74Bright (terrariumCore().cc74Bright)
+#define g_pan01 (terrariumCore().pan01)
+#define g_porta01 (terrariumCore().porta01)
+#define g_modCC01 (terrariumCore().modCC01)
+#define g_daynightMode (terrariumCore().daynightMode)
+#define g_seasonMode (terrariumCore().seasonMode)
+#define g_weatherMode (terrariumCore().weatherMode)
+
 inline bool modMapControls(int dest) {
-  for (int i = 0; i < MOD_SLOTS; ++i) {
-    if (g_modMap[i].enabled && g_modMap[i].dest == dest) return true;
-  }
+  for(int i=0;i<MOD_SLOTS;++i)
+    if(g_modMap[i].enabled&&g_modMap[i].dest==dest)return true;
   return false;
 }
-inline int g_g_modScroll = 0;
-inline int g_g_mmSel = 0;
-inline int g_g_mmField = 0;
-
-
-// Mod-driven targets
-inline float g_cc11Expr = 1.0f;
-inline float g_cc74Bright = 0.5f;
-inline float g_pan01 = 0.5f;
-inline float g_porta01[NUM_VOICES] = {0.f, 0.f, 0.f};
-// Per-slot outputs for DEST_MIDI_CC (0..1); -1 = slot inactive this pass.
-inline float g_modCC01[MOD_SLOTS] = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
-
-
 
 // Shared engine functions implemented in terrarium_core.cpp.
 void applyModMatrix();
@@ -618,13 +646,11 @@ struct Daylight {
 };
 // 0 = off (always noon), 1 = sim ticks (one day = 8*DAY_TICKS),
 // 2 = wall clock (the vat lives in your timezone).
-extern int g_daynightMode;
 Daylight daylightForHour(float hour);
 Daylight daylightNow(int tick);
 
 // Season pacing: 0 = sim ticks (a "year" in minutes), 1 = one season per
 // real day (four-day year — good kiosk rhythm), 2 = the actual calendar.
-extern int g_seasonMode;
 
 // Display brightness 0.05..1.0, live-controlled by the kiosk remote: reads
 // ~/.terrarium-brightness (single float) at most once a second. Missing
@@ -736,7 +762,6 @@ PanelGeom displayPanel();
 // Live weather: mirror the real local sky. A fetcher writes
 // ~/.terrarium-weather (Open-Meteo, every 10 min); the sim polls it and
 // overrides the weather state machine when g_weatherMode == 1.
-extern int g_weatherMode;  // 0 = simulated weather, 1 = live local weather
 struct LiveWeather {
   bool valid = false;
   bool snowing = false;

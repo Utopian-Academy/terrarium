@@ -18,3 +18,9 @@
 #define DISTRHO_PLUGIN_WANT_PROGRAMS     0
 #define DISTRHO_PLUGIN_WANT_STATE        0
 #define DISTRHO_PLUGIN_WANT_TIMEPOS      0
+
+
+// CLAP-only: enabling this globally changes DPF's VST3 controller ABI.
+#if defined(TERRARIUM_DIRECT_EDITOR)
+# define DISTRHO_PLUGIN_WANT_DIRECT_ACCESS 1
+#endif

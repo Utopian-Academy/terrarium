@@ -9,8 +9,9 @@
 // (~/.config/terrarium/patch.txt), so you design the matrix in the app with
 // its full UI, then perform with the plugin in a host.
 //
-// Known limitation: the engine uses shared globals (mod matrix, voices), so
-// run ONE Terrarium instance per host process for now.
+// DSP controls, MIDI and pixel-renderer caches are instance-owned.
+// CLAP editors bind exactly their own frame view through DPF's pointer;
+// the legacy editor fallback is single-instrument only.
 
 #include "terrarium_core.hpp"
 #include "terrarium_audio.hpp"
@@ -19,6 +20,8 @@
 #include "terrarium_pixelview.hpp"
 
 #include "TerrariumShared.hpp"
+#include "TerrariumParameterState.hpp"
+#include "TerrariumMidiDelivery.hpp"
 
 #include "DistrhoPlugin.hpp"
 
@@ -45,43 +48,39 @@ struct HostMidiSink : MidiSink {
 
 class TerrariumPlugin : public Plugin {
 public:
-  enum Params {
-    kParamTps = 0,
-    kParamBiome,
-    kParamChaos,
-    kParamRainChance,
-    kParamSpawnChance,
-    kParamMutation,
-    kParamDrift,
-    kParamNoteLen,
-    kParamHoldChance,
-    kParamRootKey,
-    kParamScale,
-    kParamReseed,
-    kParamCount
-  };
-
   TerrariumPlugin() : Plugin(kParamCount, 0, 0) {
+    TerrariumCoreScope coreScope(coreState_);
+    TerrariumAudioScope audioScope(audioState_);
     // Share the standalone's patch: mod matrix, chaos weights, voices, mixer.
     int rk = 0, st = (int)SCALE_PENTATONIC;
     loadPatch(defaultPatchPath(), rk, st);
-    rootKey_ = rk;
-    scale_ = st;
-    chaos_ = g_alea.chaos;
-    rain_ = g_alea.rainChance;
-    spawn_ = g_alea.spawnChance;
-    mutation_ = g_alea.mutationRate;
-    drift_ = g_alea.drift;
-    noteLen_ = g_alea.noteLen;
-    hold_ = g_alea.holdChance;
+    hostParams_.set(kParamRootKey,static_cast<float>(rk));
+    hostParams_.set(kParamScale,static_cast<float>(st));
+    hostParams_.set(kParamChaos,g_alea.chaos);
+    hostParams_.set(kParamRainChance,g_alea.rainChance);
+    hostParams_.set(kParamSpawnChance,g_alea.spawnChance);
+    hostParams_.set(kParamMutation,g_alea.mutationRate);
+    hostParams_.set(kParamDrift,g_alea.drift);
+    hostParams_.set(kParamNoteLen,g_alea.noteLen);
+    hostParams_.set(kParamHoldChance,g_alea.holdChance);
 
     params_ = makeDefaultMidiParams();
+    sink_.queue.reserve(256);
     reseed();
+    if (!isDummyInstance()) {
+      instanceView_=std::make_shared<TerrariumInstanceView>((size_t)W*H);
+      pixelCache_.prepare();
+      viewId_=g_terrariumView.registerDsp();
+    }
   }
 
   ~TerrariumPlugin() override {
-    if (g_midiMirror == &sink_) g_midiMirror = nullptr;
+    if (active_) deactivate();
+    if (instanceView_) instanceView_->producerAlive.store(false,std::memory_order_release);
+    if (viewId_) g_terrariumView.unregisterDsp(viewId_);
   }
+
+  std::shared_ptr<TerrariumInstanceView> acquireEditorView() const {return instanceView_;}
 
 protected:
   const char* getLabel() const override { return "Terrarium"; }
@@ -101,158 +100,112 @@ protected:
         parameter.symbol = "tps";
         parameter.hints |= kParameterIsInteger;
         parameter.ranges.def = DEFAULT_TPS;
-        parameter.ranges.min = 1.0f;
-        parameter.ranges.max = 30.0f;
         break;
       case kParamBiome:
         parameter.name = "Biome";
         parameter.symbol = "biome";
         parameter.hints |= kParameterIsInteger;
         parameter.ranges.def = 0.0f;
-        parameter.ranges.min = 0.0f;
-        parameter.ranges.max = (float)(BIOME_COUNT - 1);
         break;
       case kParamChaos:
         parameter.name = "Chaos";
         parameter.symbol = "chaos";
-        parameter.ranges.def = chaos_;
-        parameter.ranges.min = 0.0f;
-        parameter.ranges.max = 2.0f;
+        parameter.ranges.def = hostParams_.get(kParamChaos);
         break;
       case kParamRainChance:
         parameter.name = "Rain chance";
         parameter.symbol = "rain";
-        parameter.ranges.def = rain_;
-        parameter.ranges.min = 0.0f;
-        parameter.ranges.max = 2.0f;
+        parameter.ranges.def = hostParams_.get(kParamRainChance);
         break;
       case kParamSpawnChance:
         parameter.name = "Spawn chance";
         parameter.symbol = "spawn";
-        parameter.ranges.def = spawn_;
-        parameter.ranges.min = 0.0f;
-        parameter.ranges.max = 2.0f;
+        parameter.ranges.def = hostParams_.get(kParamSpawnChance);
         break;
       case kParamMutation:
         parameter.name = "Mutation";
         parameter.symbol = "mutation";
-        parameter.ranges.def = mutation_;
-        parameter.ranges.min = 0.0f;
-        parameter.ranges.max = 2.0f;
+        parameter.ranges.def = hostParams_.get(kParamMutation);
         break;
       case kParamDrift:
         parameter.name = "Drift";
         parameter.symbol = "drift";
-        parameter.ranges.def = drift_;
-        parameter.ranges.min = 0.0f;
-        parameter.ranges.max = 2.0f;
+        parameter.ranges.def = hostParams_.get(kParamDrift);
         break;
       case kParamNoteLen:
         parameter.name = "Note length";
         parameter.symbol = "notelen";
-        parameter.ranges.def = noteLen_;
-        parameter.ranges.min = 0.10f;
-        parameter.ranges.max = 2.50f;
+        parameter.ranges.def = hostParams_.get(kParamNoteLen);
         break;
       case kParamHoldChance:
         parameter.name = "Hold chance";
         parameter.symbol = "hold";
-        parameter.ranges.def = hold_;
-        parameter.ranges.min = 0.0f;
-        parameter.ranges.max = 0.50f;
+        parameter.ranges.def = hostParams_.get(kParamHoldChance);
         break;
       case kParamRootKey:
         parameter.name = "Root key";
         parameter.symbol = "rootkey";
         parameter.hints |= kParameterIsInteger;
-        parameter.ranges.def = (float)rootKey_;
-        parameter.ranges.min = 0.0f;
-        parameter.ranges.max = 11.0f;
+        parameter.ranges.def = hostParams_.get(kParamRootKey);
         break;
       case kParamScale:
         parameter.name = "Scale";
         parameter.symbol = "scale";
         parameter.hints |= kParameterIsInteger;
-        parameter.ranges.def = (float)scale_;
-        parameter.ranges.min = 0.0f;
-        parameter.ranges.max = 6.0f;
+        parameter.ranges.def = hostParams_.get(kParamScale);
         break;
       case kParamReseed:
         parameter.name = "Reseed";
         parameter.symbol = "reseed";
         parameter.hints |= kParameterIsTrigger;
         parameter.ranges.def = 0.0f;
-        parameter.ranges.min = 0.0f;
-        parameter.ranges.max = 1.0f;
         break;
+    }
+    if (index<kParamCount) {
+      const auto range=hostParams_.range(index);
+      parameter.ranges.min=range.min;
+      parameter.ranges.max=range.max;
     }
   }
 
   float getParameterValue(uint32_t index) const override {
-    switch (index) {
-      case kParamTps: return (float)tps_;
-      case kParamBiome: return (float)biome_;
-      case kParamChaos: return chaos_;
-      case kParamRainChance: return rain_;
-      case kParamSpawnChance: return spawn_;
-      case kParamMutation: return mutation_;
-      case kParamDrift: return drift_;
-      case kParamNoteLen: return noteLen_;
-      case kParamHoldChance: return hold_;
-      case kParamRootKey: return (float)rootKey_;
-      case kParamScale: return (float)scale_;
-      case kParamReseed: return 0.0f;
-      default: return 0.0f;
-    }
+    return hostParams_.get(index);
   }
 
   void setParameterValue(uint32_t index, float value) override {
-    switch (index) {
-      case kParamTps: tps_ = clampi((int)(value + 0.5f), 1, 30); break;
-      case kParamBiome: {
-        int b = clampi((int)(value + 0.5f), 0, BIOME_COUNT - 1);
-        if (b != biome_) {
-          biome_ = b;
-          reseed();
-        }
-        break;
-      }
-      case kParamChaos: chaos_ = g_alea.chaos = value; break;
-      case kParamRainChance: rain_ = g_alea.rainChance = value; break;
-      case kParamSpawnChance: spawn_ = g_alea.spawnChance = value; break;
-      case kParamMutation: mutation_ = g_alea.mutationRate = value; break;
-      case kParamDrift: drift_ = g_alea.drift = value; break;
-      case kParamNoteLen: noteLen_ = g_alea.noteLen = value; break;
-      case kParamHoldChance: hold_ = g_alea.holdChance = value; break;
-      case kParamRootKey: rootKey_ = clampi((int)(value + 0.5f), 0, 11); break;
-      case kParamScale: scale_ = clampi((int)(value + 0.5f), 0, 6); break;
-      case kParamReseed:
-        if (value > 0.5f) reseed();
-        break;
-    }
+    hostParams_.set(index,value);
   }
 
   void activate() override {
     sink_.enabled = true;
-    g_midiMirror = &sink_;
-    samplesUntilTick_ = 0.0;
+    audioState_.midiMirror = &sink_;
+    // Host suspend/reactivate must not advance the vat or restart a partly
+    // elapsed simulation tick. Preserve elapsed wall-clock time if the host
+    // reconfigures its sample rate while suspended.
+    const double rate=getSampleRate();
+    if (phaseSampleRate_>0.0 && rate!=phaseSampleRate_)
+      samplesUntilTick_ *= rate/phaseSampleRate_;
+    phaseSampleRate_=rate;
+    active_=true;
   }
 
   void deactivate() override {
-    if (g_midiMirror == &sink_) g_midiMirror = nullptr;
+    audioState_.midiMirror = nullptr;
     sink_.enabled = false;
+    active_=false;
   }
 
   void run(const float**, float** outputs, uint32_t frames) override {
+    TerrariumCoreScope coreScope(coreState_);
+    TerrariumAudioScope audioScope(audioState_);
     // This plugin makes no sound of its own — outputs stay silent.
     std::memset(outputs[0], 0, sizeof(float) * frames);
     std::memset(outputs[1], 0, sizeof(float) * frames);
 
-    if (g_midiMirror != &sink_) {  // another instance took the globals
-      g_midiMirror = &sink_;
-    }
-
-    const double samplesPerTick = getSampleRate() / (double)std::max(1, tps_);
+    midiDelivery_.beginBlock(frames,[this](auto frame,auto status,auto d1,auto d2){
+      return writeHostMidi(frame,status,d1,d2);
+    });
+    const double samplesPerTick = getSampleRate() / static_cast<double>(hostParams_.get(kParamTps));
     uint32_t done = 0;
     while (done < frames) {
       if (samplesUntilTick_ <= 0.0) {
@@ -276,6 +229,21 @@ private:
   }
 
   void doTick(uint32_t frameOffset) {
+    // Read host requests only on the simulation owner thread. Latest biome
+    // wins; a trigger plus a biome change causes a single reseed.
+    g_alea.chaos=hostParams_.get(kParamChaos);
+    g_alea.rainChance=hostParams_.get(kParamRainChance);
+    g_alea.spawnChance=hostParams_.get(kParamSpawnChance);
+    g_alea.mutationRate=hostParams_.get(kParamMutation);
+    g_alea.drift=hostParams_.get(kParamDrift);
+    g_alea.noteLen=hostParams_.get(kParamNoteLen);
+    g_alea.holdChance=hostParams_.get(kParamHoldChance);
+    const int newBiome=static_cast<int>(hostParams_.get(kParamBiome));
+    const bool requestedReseed=hostParams_.takeReseed();
+    if (newBiome!=biome_ || requestedReseed) {
+      biome_=newBiome;
+      reseed();
+    }
     step(world_, rng_, banner_, tick_);
     tick_ = wrapTick(tick_ + 1);
 
@@ -285,42 +253,57 @@ private:
     updateTelemetryParams(params_, telemetry_);
 
     synthTickMusic(silentSynth_, world_, rng_, tick_, heldNote_, heldNote2_,
-                   heldNote3_, rootKey_, (ScaleType)scale_, params_);
+                   heldNote3_, static_cast<int>(hostParams_.get(kParamRootKey)),
+                   static_cast<ScaleType>(hostParams_.get(kParamScale)), params_);
     g_stepEvents.clear();
     sendModMatrixMidi(sink_);
 
     // Feed the UI (1px per cell, same renderer as terrarium-pico). Skipped
     // entirely while no editor is open; ~200x200 cheap cells when one is.
-    if (g_terrariumView.viewers.load(std::memory_order_acquire) > 0) {
-      std::lock_guard<std::mutex> lk(g_terrariumView.mutex);
-      auto& px = g_terrariumView.pixels;
-      px.resize((size_t)W * H);
-      for (int y = 0; y < H; ++y) {
-        for (int x = 0; x < W; ++x) {
-          PixelviewRGB c = pixelviewCellColor(world_, x, y, tick_);
-          px[(size_t)y * W + x] = (uint32_t)c.r | ((uint32_t)c.g << 8) |
-                                  ((uint32_t)c.b << 16) | 0xFF000000u;
+    auto* view=instanceView_.get();
+    TerrariumViewBridge* frames=nullptr;
+    uint32_t owner=0;
+    if (view && view->frames.viewers.load(std::memory_order_acquire)>0) {
+      frames=&view->frames;
+    } else if (viewId_!=0 && g_terrariumView.displayOwner()==viewId_ &&
+               g_terrariumView.viewers.load(std::memory_order_acquire)>0) {
+      frames=&g_terrariumView;
+      owner=viewId_;
+    }
+    if (frames) {
+      PixelviewCacheScope pixelScope(pixelCache_);
+      frames->tryPublish([&](std::vector<uint32_t>& px){
+        for (int y=0;y<H;++y)for(int x=0;x<W;++x) {
+          PixelviewRGB c=pixelviewCellColor(world_,x,y,tick_);
+          px[(size_t)y*W+x]=(uint32_t)c.r|((uint32_t)c.g<<8)|
+                            ((uint32_t)c.b<<16)|0xFF000000u;
         }
-      }
-      g_terrariumView.tick.store(tick_, std::memory_order_relaxed);
-      g_terrariumView.biome.store(biome_, std::memory_order_relaxed);
-      g_terrariumView.weather.store((int)world_.weather.state,
-                                    std::memory_order_relaxed);
-      g_terrariumView.dirty.store(true, std::memory_order_release);
+      },tick_,biome_,int(world_.weather.state),owner);
     }
 
     for (const auto& msg : sink_.queue) {
-      MidiEvent ev;
-      ev.frame = frameOffset;
-      ev.size = 3;
-      ev.data[0] = msg.status;
-      ev.data[1] = msg.d1;
-      ev.data[2] = msg.d2;
-      writeMidiEvent(ev);
+      midiDelivery_.submit(frameOffset,msg.status,msg.d1,msg.d2,
+        [this](auto frame,auto status,auto d1,auto d2){
+          return writeHostMidi(frame,status,d1,d2);
+        });
     }
     sink_.queue.clear();
   }
 
+  bool writeHostMidi(uint32_t frame,uint8_t status,uint8_t d1,uint8_t d2) {
+    MidiEvent ev{};
+    ev.frame=frame;ev.size=3;
+    ev.data[0]=status;ev.data[1]=d1;ev.data[2]=d2;
+    return writeMidiEvent(ev);
+  }
+
+  TerrariumMidiDelivery midiDelivery_;
+  TerrariumCoreState coreState_;
+  TerrariumAudioState audioState_;
+  bool active_=false;
+  uint32_t viewId_=0;
+  std::shared_ptr<TerrariumInstanceView> instanceView_;
+  PixelviewCacheState pixelCache_;
   World world_;
   Rng rng_{0xC0FFEEu};
   HostMidiSink sink_;
@@ -330,19 +313,24 @@ private:
   std::string banner_;
   uint64_t seed_ = 0x7E44A21ull;
 
-  int tps_ = DEFAULT_TPS;
+  TerrariumParameterState hostParams_{BIOME_COUNT,DEFAULT_TPS};
   int biome_ = 0;
-  int rootKey_ = 0;
-  int scale_ = (int)SCALE_PENTATONIC;
-  float chaos_ = 1.0f, rain_ = 1.0f, spawn_ = 1.0f, mutation_ = 1.0f,
-        drift_ = 1.0f, noteLen_ = 1.0f, hold_ = 0.06f;
 
   int tick_ = 0;
   int heldNote_ = -1, heldNote2_ = -1, heldNote3_ = -1;
   double samplesUntilTick_ = 0.0;
+  double phaseSampleRate_ = 0.0;
 
   DISTRHO_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TerrariumPlugin)
 };
+
+// Called on editor construction with DPF's documented actual Plugin pointer.
+// The editor retains only a refcounted pixel view, never the Plugin pointer.
+std::shared_ptr<TerrariumInstanceView> acquireTerrariumEditorView(void* instance) {
+  if (!instance) return {};
+  auto* plugin=dynamic_cast<TerrariumPlugin*>(static_cast<Plugin*>(instance));
+  return plugin?plugin->acquireEditorView():nullptr;
+}
 
 Plugin* createPlugin() { return new TerrariumPlugin(); }
 

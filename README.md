@@ -2,7 +2,7 @@
 
 A Dwarf-Fortress-inspired ecosystem simulator that plays music. Weather,
 water, flora, and fauna evolve on a 200-cell-wide world; a mod matrix turns
-50 live ecosystem signals (water level, wind, stress, panic, swarm cohesion,
+70 live ecosystem signals (water level, wind, stress, panic, swarm cohesion,
 "trickster mischief"…) into melody, expression, and MIDI CC — either through
 the built-in FluidSynth soundfont engine or by taking over any external
 synth/VST via MIDI.
@@ -19,7 +19,7 @@ synth/VST via MIDI.
 # deps (Debian/Ubuntu): cmake g++ libsdl2-dev
 #   optional synth:  libfluidsynth-dev libpipewire-0.3-dev
 #   optional MIDI:   libasound2-dev
-#   optional plugin: git clone --depth 1 https://github.com/DISTRHO/DPF.git plugin/dpf
+#   optional plugin: use the tested DPF checkout below.
 
 cmake -S . -B build -DTERRARIUM_USE_FLUIDSYNTH=ON
 cmake --build build -j$(nproc)
@@ -30,9 +30,28 @@ cmake --build build -j$(nproc)
 # plugin artifacts: build/bin/terrarium-vat.{clap,vst3,lv2}
 ```
 
+For a reproducible plugin build, the verified DPF/Pugl checkout is:
+
+```sh
+git clone --no-checkout https://github.com/DISTRHO/DPF.git plugin/dpf
+git -C plugin/dpf checkout --detach b2db699be0a10fb06690313ac5e097bfb4fe5d66
+git -C plugin/dpf submodule update --init --recursive
+# Pugl: 0d2d0342b9921f1bbd988d53ed5e65bc1cb95213
+```
+
+The pinned framework's legal short-read state-stream issue is tracked in
+[host state acceptance](docs/HOST_STATE_ACCEPTANCE.md); no patched framework
+is silently substituted here.
+
 Keys: SPACE pause · `.` step · `[ ]` speed · `r` reseed · `b` biome morph ·
 TAB menu pages · `M`/`F1` hide UI · `O` MIDI out · `K` key · `S` scale ·
 MODMAP page: arrows + `+/-` edit, `E` enable · F11 fullscreen · ESC quit.
+
+Multiple plugin DSP instances have independent simulation controls, MIDI
+gates, and composition state. CLAP uses DPF's exact DSP-instance pointer
+for independently routed editor frames. VST3 retains its existing controller
+ABI and legacy single-instrument editor; LV2's separate editor is unconnected.
+The engine is not hard-realtime-safe.
 
 Patches (mod matrix, chaos weights, voices, mixer, key/scale) autosave to
 `~/.config/terrarium/patch.txt` and are shared by the standalone and the

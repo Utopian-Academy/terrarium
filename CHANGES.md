@@ -1,5 +1,19 @@
 # Terrarium changes
 
+## Unreleased — independent plugin instruments and host reliability
+
+Validate automation at simulation boundaries, isolate instrument and editor
+state, preserve suspended sample phase, recover MIDI after host output
+refusal. See [host state](docs/HOST_STATE_ACCEPTANCE.md) and
+[MIDI backpressure](docs/MIDI_HOST_BACKPRESSURE.md). Default split LV2 ABI
+unchanged; optional direct LV2 editor and framework variant not included.
+
+## Unreleased — patch, MIDI and editor reliability
+
+Atomic v1 patch saves and invalid-field rejection, clock-reset MIDI gate repair,
+all nine distinct biome telemetry values and a nonblocking editor frame bridge.
+See [tests and remaining host limits](docs/PLUGIN_HARDENING.md).
+
 ## Unreleased — paused Pico geometry presentation
 
 Live geometry and window exposure repaint the last displayed phase even

@@ -12,47 +12,96 @@ struct VoiceSettings {
   int transpose = 0;  // semitones
   float velMul = 1.0f;
 };
-inline VoiceSettings g_voice[NUM_VOICES] = {
-  {40, 88, 10, 0,0, 0, 1.0f}, // voice 0
-  {40, 88, 12, 0,0, 0, 0.9f}, // voice 1
-  {28, 72, 11, 0,0, 0, 0.8f}, // bass-ish voice 2
-};
-
-// Per-voice mixer (CC7 = fader, CC11 = animated expression)
-inline int g_lastCC5[NUM_VOICES] = {-1, -1, -1};
-inline int g_lastCC65[NUM_VOICES] = {-1, -1, -1};
-inline int g_lastCC11[NUM_VOICES] = {-1, -1, -1};
-inline int g_lastCC74[NUM_VOICES] = {-1, -1, -1};
-inline int g_lastCC10[NUM_VOICES] = {-1, -1, -1};
-inline float g_voiceFader[NUM_VOICES] = {1.f, 1.f, 1.f}; // 0..2 (1.0 = unity, >1 adds headroom via velocity gain)
-inline float g_voiceAuto[NUM_VOICES] = {1.f, 1.f, 1.f}; // 0..1
-inline bool g_voiceMute[NUM_VOICES] = {false, false, false};
-
-inline float g_drumsFader = 1.f; // ch9
-inline float g_drumsAuto = 1.f;
-inline bool g_drumsMute = false;
-
-// Animated (screen-driven) multipliers for note gating; multiplied into g_alea.noteLen/holdChance (user knobs)
-inline float g_noteLenAutoMul = 1.0f;
-inline float g_holdChanceAutoMul = 1.0f;
-
-// Solo state for mixer page (-1 = none, 0..NUM_VOICES-1 voices, NUM_VOICES = drums)
-inline int g_soloRow = -1;
-inline float g_savedVoiceFader[NUM_VOICES] = {1.f, 1.f, 1.f};
-inline float g_savedDrumsFader = 1.f;
-inline bool g_savedVoiceMute[NUM_VOICES] = {false, false, false};
-inline bool g_savedDrumsMute = false;
-
-
-// --- Note gate / note-off scheduling (prevents stuck/overlong notes) ---
-
-
-
-
-inline bool g_voiceProgManual[NUM_VOICES] = {false, false, false};
-
-// ===== MIDI + menu plumbing (0.48w) =====
 enum ScaleType { SCALE_CHROMATIC=0, SCALE_MAJOR=1, SCALE_MINOR=2, SCALE_PENTATONIC=3, SCALE_DORIAN=4, SCALE_LYDIAN=5, SCALE_WHOLE=6 };
+struct MidiSink;
+struct ViewAudioMetrics {
+  float water01=0.f,plant01=0.f,overlay01=0.f,agent01=0.f;
+  float agentSpeed01=0.f,ripple01=0.f,motion01=0.f,centroidX01=.5f;
+};
+struct ActiveNote {int note=-1,offTick=0;bool on=false;};
+
+// State previously held in process globals and function-local statics.
+// A plugin owns one of these; the standalone keeps its original defaults.
+struct TerrariumAudioState {
+  VoiceSettings voice[NUM_VOICES] = {
+    {40,88,10,0,0,0,1.0f},
+    {40,88,12,0,0,0,0.9f},
+    {28,72,11,0,0,0,0.8f},
+  };
+
+  // Per-voice mixer (CC7 = fader, CC11 = animated expression).
+  int lastCC5[NUM_VOICES] = {-1,-1,-1};
+  int lastCC65[NUM_VOICES] = {-1,-1,-1};
+  int lastCC11[NUM_VOICES] = {-1,-1,-1};
+  int lastCC74[NUM_VOICES] = {-1,-1,-1};
+  int lastCC10[NUM_VOICES] = {-1,-1,-1};
+  float voiceFader[NUM_VOICES] = {1.f,1.f,1.f}; // 0..2 (1 = unity)
+  float voiceAuto[NUM_VOICES] = {1.f,1.f,1.f};
+  bool voiceMute[NUM_VOICES] = {false,false,false};
+  float drumsFader=1.f,drumsAuto=1.f;
+  bool drumsMute=false;
+
+  // Animated note gating and solo state.
+  float noteLenAutoMul=1.f,holdChanceAutoMul=1.f;
+  int soloRow=-1;
+  float savedVoiceFader[NUM_VOICES]={1.f,1.f,1.f};
+  float savedDrumsFader=1.f;
+  bool savedVoiceMute[NUM_VOICES]={false,false,false};
+  bool savedDrumsMute=false;
+  bool voiceProgManual[NUM_VOICES]={false,false,false};
+
+  MidiSink* midiMirror=nullptr;
+  std::unordered_map<int,std::pair<int,int>> prevAgentPos;
+  ViewAudioMetrics prevMetrics;
+  ActiveNote activeNotes[16];
+  int previousTick=-1;
+  int lastProg[NUM_VOICES]={-1,-1,-1};
+  int lastMSB[NUM_VOICES]={-1,-1,-1};
+  int lastLSB[NUM_VOICES]={-1,-1,-1};
+  int currentProgram=-1,nextAutoChangeTick=0,nextTick=0;
+  float center=62.f;
+  int lastHeld1=-1,holdUntil1=0,holdUntil2=0;
+  int rootSmooth=0;
+  bool rootSmoothSet=false;
+  ScaleType modeSmooth=SCALE_PENTATONIC;
+  bool modeSmoothSet=false;
+  int phraseLen=6,phrasePos=0;
+  int pat[8]={18,18,24,12,18,24,12,30};
+};
+inline TerrariumAudioState terrariumDefaultAudio;
+inline thread_local TerrariumAudioState* terrariumBoundAudio=&terrariumDefaultAudio;
+inline TerrariumAudioState& terrariumAudio(){return *terrariumBoundAudio;}
+class TerrariumAudioScope {
+public:
+  explicit TerrariumAudioScope(TerrariumAudioState& state) noexcept
+    : before_(terrariumBoundAudio){terrariumBoundAudio=&state;}
+  ~TerrariumAudioScope(){terrariumBoundAudio=before_;}
+  TerrariumAudioScope(const TerrariumAudioScope&)=delete;
+  TerrariumAudioScope& operator=(const TerrariumAudioScope&)=delete;
+private: TerrariumAudioState* before_;
+};
+#define g_voice (terrariumAudio().voice)
+#define g_lastCC5 (terrariumAudio().lastCC5)
+#define g_lastCC65 (terrariumAudio().lastCC65)
+#define g_lastCC11 (terrariumAudio().lastCC11)
+#define g_lastCC74 (terrariumAudio().lastCC74)
+#define g_lastCC10 (terrariumAudio().lastCC10)
+#define g_voiceFader (terrariumAudio().voiceFader)
+#define g_voiceAuto (terrariumAudio().voiceAuto)
+#define g_voiceMute (terrariumAudio().voiceMute)
+#define g_drumsFader (terrariumAudio().drumsFader)
+#define g_drumsAuto (terrariumAudio().drumsAuto)
+#define g_drumsMute (terrariumAudio().drumsMute)
+#define g_noteLenAutoMul (terrariumAudio().noteLenAutoMul)
+#define g_holdChanceAutoMul (terrariumAudio().holdChanceAutoMul)
+#define g_soloRow (terrariumAudio().soloRow)
+#define g_savedVoiceFader (terrariumAudio().savedVoiceFader)
+#define g_savedDrumsFader (terrariumAudio().savedDrumsFader)
+#define g_savedVoiceMute (terrariumAudio().savedVoiceMute)
+#define g_savedDrumsMute (terrariumAudio().savedDrumsMute)
+#define g_voiceProgManual (terrariumAudio().voiceProgManual)
+#define g_midiMirror (terrariumAudio().midiMirror)
+
 enum UiLang { UI_EN=0, UI_KATA=1 }; // UI language: English or Katakana
 
 
@@ -228,7 +277,7 @@ struct MidiOut : MidiSink {
 
 // When set and enabled, all synth note/CC traffic is mirrored out this sink
 // so an external instrument hears exactly what the internal synth plays.
-inline MidiSink* g_midiMirror = nullptr;
+
 
 
 

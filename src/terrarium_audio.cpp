@@ -48,17 +48,6 @@ float getMidiParam01(const std::vector<MidiParam>& params,
 
 
 // ===== Animated audio coupling (viewport-driven automation) =====
-struct ViewAudioMetrics {
-  float water01 = 0.f;
-  float plant01 = 0.f;
-  float overlay01 = 0.f;
-  float agent01 = 0.f;
-  float agentSpeed01 = 0.f;
-  float ripple01 = 0.f;
-  float motion01 = 0.f;
-  float centroidX01 = 0.5f; // 0..1
-};
-
 // Cheap sampler: measures what's visible (camera + zoom) so audio matches what you're looking at.
 static inline ViewAudioMetrics computeViewAudioMetrics(const World& w) {
   ViewAudioMetrics out{};
@@ -98,7 +87,7 @@ static inline ViewAudioMetrics computeViewAudioMetrics(const World& w) {
   float speedAccum = 0.f;
   // Keyed by agent id: indices shift when agents die, which used to attribute
   // one agent's motion to another for a tick.
-  static std::unordered_map<int, std::pair<int,int>> s_prevPos;
+  auto& s_prevPos=terrariumAudio().prevAgentPos;
   if (s_prevPos.size() > w.agents.size() * 2 + 16) s_prevPos.clear();
 
   for (size_t i=0;i<w.agents.size();++i) {
@@ -142,7 +131,7 @@ static inline ViewAudioMetrics computeViewAudioMetrics(const World& w) {
   out.ripple01 = std::clamp(rippleEnergy / 3.f, 0.f, 1.f);
 
   // Motion = change in key fractions over time (very stable and correlates with visual "activity")
-  static ViewAudioMetrics s_prev{};
+  auto& s_prev=terrariumAudio().prevMetrics;
   float dm = 0.f;
   dm += std::fabs(out.water01  - s_prev.water01);
   dm += std::fabs(out.plant01  - s_prev.plant01);
@@ -203,13 +192,6 @@ static inline void applyAnimatedAutomation(SynthOut& synth, const World& w, int 
 
 
 // ---- Scheduled note-off gate system (moved below SynthOut definition) ----
-struct ActiveNote {
-  int note = -1;
-  int offTick = 0;
-  bool on = false;
-};
-static ActiveNote g_activeNotes[16]; // indexed by MIDI channel
-
 static inline int pickNoteDurationTicks(Rng& r) {
   // Base range in ticks; scaled by aleatoric controls.
   // At 60 TPS, 12 ticks ~ 200ms.
@@ -226,19 +208,19 @@ static inline int pickNoteDurationTicks(Rng& r) {
 static inline void serviceScheduledNoteOffs(SynthOut& synth, int tick) {
   // Called every tick; sends note-offs when due.
   for (int ch=0; ch<16; ++ch) {
-    if (g_activeNotes[ch].on && tick >= g_activeNotes[ch].offTick) {
-      synth.noteOff(ch, g_activeNotes[ch].note, 0);
-      g_activeNotes[ch].on = false;
-      g_activeNotes[ch].note = -1;
+    if (terrariumAudio().activeNotes[ch].on && tick >= terrariumAudio().activeNotes[ch].offTick) {
+      synth.noteOff(ch, terrariumAudio().activeNotes[ch].note, 0);
+      terrariumAudio().activeNotes[ch].on = false;
+      terrariumAudio().activeNotes[ch].note = -1;
     }
   }
 }
 
 static inline void gatedNoteOn(SynthOut& synth, Rng& r, int ch, int note, int vel, int tick, int durTicksOverride=-1) {
   // Turn off any currently held note on this channel to prevent stacking.
-  if (g_activeNotes[ch].on) {
-    synth.noteOff(ch, g_activeNotes[ch].note, 0);
-    g_activeNotes[ch].on = false;
+  if (terrariumAudio().activeNotes[ch].on) {
+    synth.noteOff(ch, terrariumAudio().activeNotes[ch].note, 0);
+    terrariumAudio().activeNotes[ch].on = false;
   }
   // Apply mixer headroom: CC7 caps at 1.0, so we scale velocity for fader > 1.
   float fader = 1.f;
@@ -251,9 +233,9 @@ static inline void gatedNoteOn(SynthOut& synth, Rng& r, int ch, int note, int ve
   vel = std::clamp(vel, 1, 127);
   synth.noteOn(ch, note, vel);
   int dur = (durTicksOverride > 0) ? durTicksOverride : pickNoteDurationTicks(r);
-  g_activeNotes[ch].note = note;
-  g_activeNotes[ch].offTick = tick + dur;
-  g_activeNotes[ch].on = true;
+  terrariumAudio().activeNotes[ch].note = note;
+  terrariumAudio().activeNotes[ch].offTick = tick + dur;
+  terrariumAudio().activeNotes[ch].on = true;
 }
 
 
@@ -265,6 +247,18 @@ void synthTickMusic(SynthOut& synth, const World& world, Rng& r, int tick,
                     const std::vector<MidiParam>& params)
 {
   if (!audioActive(synth)) return;
+  // A reseed or the long-running vat clock wrap resets local scheduling.
+  // Drain the old gates first, preserving MIDI channel/note ownership.
+  auto& previousTick=terrariumAudio().previousTick;
+  const bool resetClock=previousTick>=0 && tick<previousTick;
+  previousTick=tick;
+  if(resetClock){
+    for(int ch=0;ch<16;++ch) if(terrariumAudio().activeNotes[ch].on){
+      synth.noteOff(ch,terrariumAudio().activeNotes[ch].note,0);
+      terrariumAudio().activeNotes[ch]=ActiveNote{};
+    }
+    heldNote=heldNote2=heldNote3=-1;
+  }
   // Always service scheduled note-offs first (prevents stuck/overlong notes)
   serviceScheduledNoteOffs(synth, tick);
 
@@ -296,9 +290,9 @@ void synthTickMusic(SynthOut& synth, const World& world, Rng& r, int tick,
   // Apply per-voice programs (cached) for melodic channels 0..NUM_VOICES-1
 #ifdef USE_FLUIDSYNTH
   {
-    static int lastProg[NUM_VOICES] = {-1,-1,-1};
-    static int lastMSB[NUM_VOICES]  = {-1,-1,-1};
-    static int lastLSB[NUM_VOICES]  = {-1,-1,-1};
+    auto& lastProg=terrariumAudio().lastProg;
+    auto& lastMSB=terrariumAudio().lastMSB;
+    auto& lastLSB=terrariumAudio().lastLSB;
     for (int v=0; v<NUM_VOICES; ++v) {
       int ch = v;
       if (g_voice[v].bankMSB != lastMSB[v]) { fluid_synth_cc(synth.synth, ch, 0, g_voice[v].bankMSB); lastMSB[v]=g_voice[v].bankMSB; }
@@ -314,8 +308,9 @@ void synthTickMusic(SynthOut& synth, const World& world, Rng& r, int tick,
   // --- Instrument selection (bell/chime/light palette) ---
 // Default timbre now varies by biome (each biome gets its own “instrument palette”),
 // while still allowing an explicit override via MIDI param "Instr" (0..1).
-  static int currentProgram = -1;
-  static int nextAutoChangeTick = 0;
+  auto& currentProgram=terrariumAudio().currentProgram;
+  auto& nextAutoChangeTick=terrariumAudio().nextAutoChangeTick;
+  if(resetClock)nextAutoChangeTick=tick;
 
   auto chooseFromPaletteGlobal = [&](float x01)->int {
     // Full GM program range 0..127 so you can access *all* instruments in your SF2.
@@ -381,10 +376,12 @@ void synthTickMusic(SynthOut& synth, const World& world, Rng& r, int tick,
   }
 // --- Note generator ---
 // More life: variable rhythm + parameter-driven density/contour.
-static int nextTick = 0;
-static float center = 62.0f;
-static int lastHeld1 = -1;
-static int holdUntil1 = 0, holdUntil2 = 0;
+auto& nextTick=terrariumAudio().nextTick;
+auto& center=terrariumAudio().center;
+auto& lastHeld1=terrariumAudio().lastHeld1;
+auto& holdUntil1=terrariumAudio().holdUntil1;
+auto& holdUntil2=terrariumAudio().holdUntil2;
+if(resetClock){nextTick=tick;holdUntil1=holdUntil2=tick;lastHeld1=-1;}
 
 // Grab modulation params (already 0..1 and weight-scaled in the UI loop).
   float water01 = getMidiParam01(params, MIDI_PARAM_WATER, 0.0f);
@@ -465,7 +462,8 @@ int rootKeyUsed = rootKey;
 ScaleType scaleUsed = scaleType;
 if (autoKey01 > 0.01f){
   // blend by stepping toward rootAuto slowly; avoid sudden key jumps.
-  static int rootSmooth = rootKey;
+  auto& rootSmooth=terrariumAudio().rootSmooth;
+  if(!terrariumAudio().rootSmoothSet){rootSmooth=rootKey;terrariumAudio().rootSmoothSet=true;}
   // small chance to move toward new root; more likely on phrase boundaries (approx by life phase)
   if (r.u01() < (0.05f + 0.10f*autoKey01) * (0.35f + 0.65f*diversity01)) {
     int diff = (rootAuto - rootSmooth + 12) % 12;
@@ -477,15 +475,17 @@ if (autoKey01 > 0.01f){
 }
 if (autoScale01 > 0.01f){
   // allow mode flips only occasionally, and bias toward pentatonic for chimes.
-  static ScaleType modeSmooth = scaleType;
+  auto& modeSmooth=terrariumAudio().modeSmooth;
+  if(!terrariumAudio().modeSmoothSet){modeSmooth=scaleType;terrariumAudio().modeSmoothSet=true;}
   if (modeSmooth != scaleAuto && r.u01() < 0.03f + 0.08f*autoScale01) modeSmooth = scaleAuto;
   scaleUsed = modeSmooth;
 }
 
 
-// Release held notes when their hold time expires.
-if (heldNote >= 0 && tick >= holdUntil1) { synth.noteOff(0, heldNote, 0); heldNote = -1; }
-if (heldNote2>= 0 && tick >= holdUntil2) { synth.noteOff(0, heldNote2,0); heldNote2= -1; }
+// These are composition markers, not MIDI note ownership. The gate
+// scheduler owns actual channel note-offs, including replacement by events.
+if (heldNote >= 0 && tick >= holdUntil1) heldNote = -1;
+if (heldNote2>= 0 && tick >= holdUntil2) heldNote2 = -1;
 
 // Not time to trigger a new note yet.
 // --- Micro-events: trigger notes on agent steps so sound matches motion ---
@@ -569,9 +569,10 @@ float activity = std::clamp(0.45f*wind01 + 0.45f*rain01 + 0.30f*fauna01 - 0.20f*
 //   TROPICAL: lively syncopation (shorter intervals, more motion)
 //   DESERT  : minimal / breathy (very sparse, occasional accented hits)
 //   ALIEN   : uncanny cycles (odd subdivisions, rare “broken” meters)
-static int phraseLen = 6;
-static int phrasePos = 0;
-static int pat[8] = { 18, 18, 24, 12, 18, 24, 12, 30 };
+auto& phraseLen=terrariumAudio().phraseLen;
+auto& phrasePos=terrariumAudio().phrasePos;
+if(resetClock)phrasePos=0;
+auto& pat=terrariumAudio().pat;
 
 auto regenPattern = [&](){
   // Choose a motif family based on biome + activity + lifecycle.

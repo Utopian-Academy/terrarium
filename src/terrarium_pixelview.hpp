@@ -12,6 +12,24 @@ struct PixelviewRGB {
   uint8_t r = 0, g = 0, b = 0;
 };
 
+// Mutable pixelview caches belong to a renderer, not the process.
+struct PixelviewCast; struct PixelviewSkyCast; struct PixelviewSkyField;
+struct CityHarbour; struct CityBoats; struct CityTraffic; struct MarineLife; struct AlienHead;
+inline PixelviewCast& pixelviewCachedCast();
+inline PixelviewSkyCast& pixelviewCachedSkyCast();
+inline PixelviewSkyField& pixelviewCachedSkyField();
+inline std::vector<float>& pixelviewSkyScratch();
+inline CityHarbour* pixelviewHarbourSlots();
+inline int& pixelviewHarbourNext();
+inline CityBoats& pixelviewCachedBoats();
+inline CityTraffic* pixelviewTrafficSlots();
+inline int& pixelviewTrafficNext();
+inline MarineLife* pixelviewMarineSlots();
+inline int& pixelviewMarineNext();
+inline AlienHead& pixelviewCachedAlien();
+inline float& pixelviewCachedLift();
+inline float* pixelviewLiftLut();
+
 // Ambient mote scheduler: per-cell time offsets so nothing blinks in sync,
 // a sin^2 lifetime envelope so motes fade in and out instead of popping,
 // and an individual flutter rate per mote. Returns 0..1 intensity, or 0
@@ -206,7 +224,7 @@ struct PixelviewCast {
   float serpX[6], serpY[6];
 };
 inline PixelviewCast& pixelviewCast(float animT) {
-  static PixelviewCast C;
+  auto& C=pixelviewCachedCast();
   if (C.t != animT) {
     C.t = animT;
     float cc = (float)W * 0.5f - 0.5f;
@@ -345,7 +363,7 @@ struct PixelviewSkyCast {
 };
 
 inline PixelviewSkyCast& pixelviewSkyCast(float animT) {
-  static PixelviewSkyCast S;
+  auto& S=pixelviewCachedSkyCast();
   if (S.t == animT) return S;
   S.t = animT;
   const float fw = (float)W, fh = (float)H;
@@ -724,7 +742,7 @@ struct PixelviewSkyField {
 
 inline const PixelviewSkyField& pixelviewSkyFieldAt(const World& w,
                                                     double animT) {
-  static PixelviewSkyField F;
+  auto& F=pixelviewCachedSkyField();
   const auto& motion=visualMotionAt(w,animT);
   if(F.t==animT && F.seed==w.worldSeed && F.world==&w && F.revision==motion.revision &&
      F.heading==motion.heading && F.strength==motion.strength && F.distance==motion.cloudDistance)return F;
@@ -738,7 +756,7 @@ inline const PixelviewSkyField& pixelviewSkyFieldAt(const World& w,
   // is visually indistinguishable while costing a quarter as much. This is
   // the step that brings the sky back in line with the other biomes.
   const int HWn = (W + 1) / 2 + 1, HHn = (H + 1) / 2 + 1;
-  static std::vector<float> tmp;
+  auto& tmp=pixelviewSkyScratch();
   if (tmp.size() != (size_t)HWn * HHn) tmp.assign((size_t)HWn * HHn, 0.f);
 
   const PixelviewSkyDeckCfg* decks = pixelviewSkyDecks();
@@ -1742,8 +1760,8 @@ struct CityHarbour {
 inline const CityHarbour& pixelviewHarbour(const World& w) {
   // Two slots: a voyage crosses from one world to the next, and both are
   // rendered on the same frame.
-  static CityHarbour slot[2];
-  static int next = 0;
+  auto* slot=pixelviewHarbourSlots();
+  auto& next=pixelviewHarbourNext();
   for (int i = 0; i < 2; ++i)
     if (slot[i].seed == w.worldSeed) return slot[i];
 
@@ -1810,7 +1828,7 @@ struct CityBoats {
 };
 
 inline const CityBoats& pixelviewCityBoats(const World& w, float animT) {
-  static CityBoats B;
+  auto& B=pixelviewCachedBoats();
   const CityHarbour& h = pixelviewHarbour(w);
   if (B.t == animT && B.seed == w.worldSeed) return B;
   B.t = animT; B.seed = w.worldSeed;
@@ -1885,11 +1903,15 @@ inline bool pixelviewIsRoad(const World& w, int x, int y) {
 }
 
 inline const CityTraffic& pixelviewTraffic(const World& w, float animT) {
-  static CityTraffic slot[2];
-  static int rr2 = 0;
+  auto* slot=pixelviewTrafficSlots();
+  auto& rr2=pixelviewTrafficNext();
   CityTraffic* T = nullptr;
   for (int i = 0; i < 2; ++i) if (slot[i].seed == w.worldSeed) T = &slot[i];
-  if (!T) { T = &slot[rr2]; rr2 ^= 1; *T = CityTraffic{}; T->seed = w.worldSeed; }
+  if (!T) {
+    T=&slot[rr2]; rr2^=1;
+    T->t=-1e9f; T->seed=w.worldSeed;
+    T->cars.clear(); T->cell.clear(); T->dirOf.clear();
+  }
   if (T->t == animT) return *T;
 
   float dt = (T->t < -1e8f) ? 0.f : std::min(0.35f, animT - T->t);
@@ -1995,11 +2017,15 @@ struct MarineLife {
 };
 
 inline const MarineLife& pixelviewMarine(const World& w, float animT) {
-  static MarineLife slot[2];
-  static int rr3 = 0;
+  auto* slot=pixelviewMarineSlots();
+  auto& rr3=pixelviewMarineNext();
   MarineLife* M = nullptr;
   for (int i = 0; i < 2; ++i) if (slot[i].seed == w.worldSeed) M = &slot[i];
-  if (!M) { M = &slot[rr3]; rr3 ^= 1; *M = MarineLife{}; M->seed = w.worldSeed; }
+  if (!M) {
+    M=&slot[rr3]; rr3^=1;
+    M->t=-1e9f; M->seed=w.worldSeed;
+    M->shoals.clear(); M->cell.clear();
+  }
   if (M->t == animT) return *M;
   float dt = (M->t < -1e8f) ? 0.f : std::min(0.35f, animT - M->t);
   bool first = M->shoals.empty();
@@ -2128,7 +2154,7 @@ struct AlienHead {
 };
 
 inline const AlienHead& pixelviewAlienHead(const World& w, float animT) {
-  static AlienHead A;
+  auto& A=pixelviewCachedAlien();
   if (A.t == animT) return A;
   A.t = animT;
   // Lugia-rare, and the SCHEDULE lives in the core (alienApparition01) so the
@@ -4071,8 +4097,8 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
   {
     float lift = displayLift();
     if (lift > 1.001f) {
-      static float cachedLift = -1.f;
-      static float lut[256];
+      auto& cachedLift=pixelviewCachedLift();
+      auto* lut=pixelviewLiftLut();
       if (cachedLift != lift) {
         cachedLift = lift;
         for (int i = 0; i < 256; ++i)
@@ -4093,3 +4119,60 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
   }
   return PixelviewRGB{clampU8((int)rr), clampU8((int)gg), clampU8((int)bb)};
 }
+
+
+// Standalone retains its original default cache; the plugin binds its own
+// object on the callback thread, so instance migration preserves history.
+struct PixelviewCacheState {
+  PixelviewCast cast;
+  PixelviewSkyCast skyCast;
+  PixelviewSkyField skyField;
+  std::vector<float> skyScratch;
+  CityHarbour harbour[2];
+  int harbourNext=0;
+  CityBoats boats;
+  CityTraffic traffic[2];
+  int trafficNext=0;
+  MarineLife marine[2];
+  int marineNext=0;
+  AlienHead alien;
+  float cachedLift=-1.f;
+  float liftLut[256]{};
+  void prepare(){
+    for(auto& grid:skyField.d) grid.reserve((size_t)W*H);
+    skyScratch.reserve((size_t)((W+1)/2+1)*((H+1)/2+1));
+    for(auto& city:traffic){
+      city.cars.reserve((size_t)std::max(8,(W*H)/620));
+      city.cell.reserve((size_t)W*H);city.dirOf.reserve((size_t)W*H);
+    }
+    for(auto& ocean:marine){
+      ocean.shoals.reserve((size_t)std::max(4,(W*H)/1500));
+      ocean.cell.reserve((size_t)W*H);
+    }
+  }
+};
+inline PixelviewCacheState pixelviewDefaultCache;
+inline thread_local PixelviewCacheState* pixelviewBoundCache=&pixelviewDefaultCache;
+class PixelviewCacheScope {
+public:
+  explicit PixelviewCacheScope(PixelviewCacheState& state) noexcept
+      : before_(pixelviewBoundCache){pixelviewBoundCache=&state;}
+  ~PixelviewCacheScope(){pixelviewBoundCache=before_;}
+  PixelviewCacheScope(const PixelviewCacheScope&)=delete;
+  PixelviewCacheScope& operator=(const PixelviewCacheScope&)=delete;
+private: PixelviewCacheState* before_;
+};
+inline PixelviewCast& pixelviewCachedCast(){return pixelviewBoundCache->cast;}
+inline PixelviewSkyCast& pixelviewCachedSkyCast(){return pixelviewBoundCache->skyCast;}
+inline PixelviewSkyField& pixelviewCachedSkyField(){return pixelviewBoundCache->skyField;}
+inline std::vector<float>& pixelviewSkyScratch(){return pixelviewBoundCache->skyScratch;}
+inline CityHarbour* pixelviewHarbourSlots(){return pixelviewBoundCache->harbour;}
+inline int& pixelviewHarbourNext(){return pixelviewBoundCache->harbourNext;}
+inline CityBoats& pixelviewCachedBoats(){return pixelviewBoundCache->boats;}
+inline CityTraffic* pixelviewTrafficSlots(){return pixelviewBoundCache->traffic;}
+inline int& pixelviewTrafficNext(){return pixelviewBoundCache->trafficNext;}
+inline MarineLife* pixelviewMarineSlots(){return pixelviewBoundCache->marine;}
+inline int& pixelviewMarineNext(){return pixelviewBoundCache->marineNext;}
+inline AlienHead& pixelviewCachedAlien(){return pixelviewBoundCache->alien;}
+inline float& pixelviewCachedLift(){return pixelviewBoundCache->cachedLift;}
+inline float* pixelviewLiftLut(){return pixelviewBoundCache->liftLut;}

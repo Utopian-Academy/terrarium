@@ -47,7 +47,6 @@ static int countNeighborsWater(const Water& w, int x, int y) {
   return n;
 }
 
-int g_seasonMode = 0;  // 0 = sim ticks, 1 = one season per real day, 2 = calendar
 
 static std::time_t localNow(std::tm& lt) {
   // Wall-clock modes are queried from many pixels. Refresh the civil
@@ -109,7 +108,6 @@ Season seasonAt(int tick){return seasonPositionAt(tick).season;}
 float seasonLerp(int tick){return seasonPositionAt(tick).phase;}
 bool nightish(int tick) { return daylightNow(tick).level < 0.35f; }
 
-int g_daynightMode = 1;
 
 Daylight daylightNow(int tick) {
   float hour;
@@ -155,8 +153,8 @@ Daylight daylightForHour(float hour){
 }
 
 int displayBgMode() {
-  static int cached = 0;
-  static std::chrono::steady_clock::time_point lastRead{};
+  static thread_local int cached = 0;
+  static thread_local std::chrono::steady_clock::time_point lastRead{};
   auto now = std::chrono::steady_clock::now();
   if (now - lastRead < std::chrono::seconds(1)) return cached;
   lastRead = now;
@@ -172,11 +170,10 @@ int displayBgMode() {
   return cached;
 }
 
-int g_weatherMode = 0;
 
 const LiveWeather& liveWeatherNow() {
-  static LiveWeather cached;
-  static std::chrono::steady_clock::time_point lastRead{};
+  static thread_local LiveWeather cached;
+  static thread_local std::chrono::steady_clock::time_point lastRead{};
   auto now = std::chrono::steady_clock::now();
   if (now - lastRead < std::chrono::seconds(60)) return cached;
   lastRead = now;
@@ -204,8 +201,8 @@ const LiveWeather& liveWeatherNow() {
 }
 
 float displayContrast() {
-  static float cached = 1.0f;
-  static std::chrono::steady_clock::time_point lastRead{};
+  static thread_local float cached = 1.0f;
+  static thread_local std::chrono::steady_clock::time_point lastRead{};
   auto now = std::chrono::steady_clock::now();
   if (now - lastRead < std::chrono::seconds(1)) return cached;
   lastRead = now;
@@ -223,8 +220,8 @@ float displayContrast() {
 }
 
 float displaySwell() {
-  static float cached = 0.30f;
-  static std::chrono::steady_clock::time_point lastRead{};
+  static thread_local float cached = 0.30f;
+  static thread_local std::chrono::steady_clock::time_point lastRead{};
   auto now = std::chrono::steady_clock::now();
   if (now - lastRead < std::chrono::seconds(1)) return cached;
   lastRead = now;
@@ -270,8 +267,8 @@ float skyTraffic01(float seconds) {
 }
 
 float displayHarmony() {
-  static float cached = 1.00f;
-  static std::chrono::steady_clock::time_point lastRead{};
+  static thread_local float cached = 1.00f;
+  static thread_local std::chrono::steady_clock::time_point lastRead{};
   auto now = std::chrono::steady_clock::now();
   if (now - lastRead < std::chrono::seconds(1)) return cached;
   lastRead = now;
@@ -313,8 +310,8 @@ float alienApparition01(const World& w, float seconds) {
 // above 1.0 now apply a screen curve (1-(1-v)^k), which lifts the darks and
 // midtones hard while leaving white at white, so nothing clips.
 float displayLift() {
-  static float cached = 1.0f;
-  static std::chrono::steady_clock::time_point lastRead{};
+  static thread_local float cached = 1.0f;
+  static thread_local std::chrono::steady_clock::time_point lastRead{};
   auto now = std::chrono::steady_clock::now();
   if (now - lastRead < std::chrono::seconds(1)) return cached;
   lastRead = now;
@@ -336,8 +333,8 @@ float displayLift() {
 // both are dialled in against the live panel instead of compiled in.
 // Missing file = defaults (caller's compiled world size, origin 0,0).
 PanelGeom displayPanel() {
-  static PanelGeom cached;
-  static std::chrono::steady_clock::time_point lastRead{};
+  static thread_local PanelGeom cached;
+  static thread_local std::chrono::steady_clock::time_point lastRead{};
   auto now = std::chrono::steady_clock::now();
   if (now - lastRead < std::chrono::seconds(1)) return cached;
   lastRead = now;
@@ -358,8 +355,8 @@ PanelGeom displayPanel() {
 }
 
 float displayBrightness() {
-  static float cached = 1.0f;
-  static std::chrono::steady_clock::time_point lastRead{};
+  static thread_local float cached = 1.0f;
+  static thread_local std::chrono::steady_clock::time_point lastRead{};
   auto now = std::chrono::steady_clock::now();
   if (now - lastRead < std::chrono::seconds(1)) return cached;
   lastRead = now;
@@ -645,7 +642,14 @@ void updateModPool(World& w, int tick, int viewW, int viewH){
   rippleE = std::min(3.0f, rippleE);
 
   // Flux: compare against previous values (store in tail of g_modVal)
-  static float prevWater=0, prevPlant=0, prevStress=0, prevHunger=0, prevThirst=0, prevFat=0, prevHealth=0, prevPanic=0;
+  auto& prevWater=terrariumCore().prevWater;
+  auto& prevPlant=terrariumCore().prevPlant;
+  auto& prevStress=terrariumCore().prevStress;
+  auto& prevHunger=terrariumCore().prevHunger;
+  auto& prevThirst=terrariumCore().prevThirst;
+  auto& prevFat=terrariumCore().prevFat;
+  auto& prevHealth=terrariumCore().prevHealth;
+  auto& prevPanic=terrariumCore().prevPanic;
   float waterFlux = std::fabs(waterFrac - prevWater);
   float plantFlux = std::fabs(plantFrac - prevPlant);
   float stressFlux= std::fabs(stressMean - prevStress);
@@ -725,7 +729,7 @@ void updateModPool(World& w, int tick, int viewW, int viewH){
   float odd[15]={o0,o1,o2,o3,o4,o5,o6,o7,o8,o9,o10,o11,o12,o13,o14};
 
 // --- Bipolar + spiky modulation ---
-static float prev[MOD_N] = {0};
+auto& prev=terrariumCore().prevMod;
 for(int i=0;i<15;++i) g_modVal[35+i]=clamp01f(odd[i]);
 
 // World-clock and live-sky sources: the vat's day, its volcano, and the

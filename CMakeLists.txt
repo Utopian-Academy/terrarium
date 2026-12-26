@@ -133,6 +133,34 @@ if(BUILD_TESTING)
   add_test(NAME terrarium-elegance-check COMMAND terrarium-elegance-check)
 endif()
 
+# Shared patch/music and plugin frame bridge regression (no SDL or DAW).
+find_package(Threads REQUIRED)
+add_executable(terrarium-patch-check
+  tools/terrarium_patch_check.cpp src/terrarium_core.cpp
+  src/terrarium_patch.cpp src/terrarium_audio.cpp)
+add_executable(terrarium-midi-schedule-check
+  tools/terrarium_midi_schedule_check.cpp src/terrarium_core.cpp src/terrarium_audio.cpp)
+add_executable(terrarium-view-bridge-check tools/terrarium_view_bridge_check.cpp)
+add_executable(terrarium-parameter-state-check tools/terrarium_parameter_state_check.cpp)
+target_include_directories(terrarium-parameter-state-check PRIVATE plugin)
+target_link_libraries(terrarium-parameter-state-check PRIVATE Threads::Threads)
+add_executable(terrarium-editor-routing-check tools/terrarium_editor_routing_check.cpp src/terrarium_core.cpp)
+target_include_directories(terrarium-editor-routing-check PRIVATE plugin src)
+target_compile_definitions(terrarium-editor-routing-check PRIVATE TERRA_W=${TERRA_CONTACT_SIZE} TERRA_H=${TERRA_CONTACT_SIZE})
+target_link_libraries(terrarium-editor-routing-check PRIVATE Threads::Threads)
+foreach(t terrarium-patch-check terrarium-midi-schedule-check terrarium-view-bridge-check)
+  target_compile_definitions(${t} PRIVATE TERRA_W=${TERRA_CONTACT_SIZE} TERRA_H=${TERRA_CONTACT_SIZE})
+  target_include_directories(${t} PRIVATE src plugin)
+endforeach()
+target_link_libraries(terrarium-view-bridge-check PRIVATE Threads::Threads)
+if(BUILD_TESTING)
+  add_test(NAME terrarium-patch-check COMMAND terrarium-patch-check)
+  add_test(NAME terrarium-midi-schedule-check COMMAND terrarium-midi-schedule-check)
+  add_test(NAME terrarium-view-bridge-check COMMAND terrarium-view-bridge-check)
+  add_test(NAME terrarium-parameter-state-check COMMAND terrarium-parameter-state-check)
+  add_test(NAME terrarium-editor-routing-check COMMAND terrarium-editor-routing-check)
+endif()
+
 if(TERRARIUM_USE_FLUIDSYNTH)
   pkg_check_modules(FLUIDSYNTH REQUIRED fluidsynth)
   target_compile_definitions(terrarium PRIVATE USE_FLUIDSYNTH)
@@ -175,6 +203,18 @@ if(TERRARIUM_BUILD_PLUGIN)
         plugin/TerrariumUI.cpp
     )
     target_include_directories(terrarium-vat PUBLIC plugin src)
+    # DPF's common UI archive is the legacy fallback. CLAP compiles its
+    # own createUI() before the fallback archive; the exact DSP pointer
+    # feature is selected only for this format's wrapper and editor source.
+    target_sources(terrarium-vat-clap PRIVATE plugin/TerrariumUI.cpp)
+    target_compile_definitions(terrarium-vat-clap PRIVATE TERRARIUM_DIRECT_EDITOR=1)
+    if(BUILD_TESTING)
+      add_executable(terrarium-plugin-editor-check tools/terrarium_plugin_editor_check.cpp
+        plugin/dpf/distrho/DistrhoPluginMain.cpp)
+      target_compile_definitions(terrarium-plugin-editor-check PRIVATE DISTRHO_PLUGIN_TARGET_STATIC)
+      target_link_libraries(terrarium-plugin-editor-check PRIVATE terrarium-vat-dsp)
+      add_test(NAME terrarium-plugin-editor-check COMMAND terrarium-plugin-editor-check)
+    endif()
   else()
     message(WARNING "TERRARIUM_BUILD_PLUGIN is ON but plugin/dpf is missing; "
                     "clone it with: git clone --depth 1 "
