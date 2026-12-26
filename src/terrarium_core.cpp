@@ -952,6 +952,10 @@ void initClouds(Clouds& c, Rng& r, Biome b) {
   }
   c.offX = r.u01() * CW;
   c.offY = r.u01() * CH;
+  c.display = c.field;
+  c.displayOffX = c.offX;
+  c.displayOffY = c.offY;
+  c.displayVx = c.displayVy = 0.f;
 }
 
 // The B key changes ecology gradually; it is not a newly seeded world.
@@ -1039,6 +1043,27 @@ static void evolveClouds(Clouds& c, Rng& r, const Wind& w, const Weather& we, in
     }
   }
   if (tick % 23 == 0) blurClouds(c);
+
+  // Display-only smoothing: keep every ecological update and RNG draw
+  // exactly as before, but relax toward the target in coarse-grid space.
+  // Advance once per sim tick, not once per rendered frame. No allocation.
+  if (!c.display.empty()) {
+    for (size_t i=0; i<c.field.size(); ++i) {
+      const int delta=int(c.field[i])-int(c.display[i]);
+      const int magnitude=(std::abs(delta)+3)/4;
+      c.display[i]=uint8_t(int(c.display[i])+(delta<0?-magnitude:magnitude));
+    }
+    // Drift has inertia: a sudden gust/reversal accelerates the existing
+    // cloud sheet, rather than applying the new velocity in one tick.
+    c.displayVx += (speed*float(w.dx)-c.displayVx)*.25f;
+    c.displayVy += (speed*float(w.dy)-c.displayVy)*.25f;
+    c.displayOffX += c.displayVx;
+    c.displayOffY += c.displayVy;
+    if (c.displayOffX<0) c.displayOffX+=CW;
+    if (c.displayOffX>=CW) c.displayOffX-=CW;
+    if (c.displayOffY<0) c.displayOffY+=CH;
+    if (c.displayOffY>=CH) c.displayOffY-=CH;
+  }
 }
 
 static float avgCloud(const Clouds& c) {

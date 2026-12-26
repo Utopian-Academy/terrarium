@@ -1,5 +1,11 @@
 # Terrarium changes
 
+## Unreleased — natural cloud weather
+
+Relax the coarse cloud image toward its evolving density and ease ground
+cloud drift through wind reversals, preserving ecological weather and MIDI.
+See [measured continuity and scope](docs/CLOUD_WEATHER_ELEGANCE.md).
+
 ## Unreleased — seamless biome cloud morphs
 
 The B key preserves advective cloud coordinates and texture, retargets opacity
