@@ -1,5 +1,16 @@
 # Terrarium changes
 
+## Unreleased — Pico pacing and frame-coherent render inputs
+
+Avoid unnecessary post-frame sleep and redundant per-cell reads of display,
+weather and calendar inputs. The renderer retains its existing pixel formulas
+and the simulation advances once per due tick, without catch-up bursts.
+A matched 140-pixel circular-panel test on Raspberry Pi Zero 2 W sustained
+30.306 completed presents/s over 29m41s measured, with no thermal throttling;
+the earlier installed build was restored and unchanged. This is measured
+application cadence, not the panel's scanout rate or a general 60 FPS guarantee.
+See [combined qualification and remaining limits](docs/PICO_OPTIMIZATION_ACCEPTANCE.md).
+
 ## Unreleased — independent plugin instruments and host reliability
 
 Validate automation at simulation boundaries, isolate instrument and editor

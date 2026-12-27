@@ -1,4 +1,11 @@
-# Pico deadline pacing (private proposal, not board-qualified)
+# Pico deadline pacing — original proposal
+
+**Current qualification (2026-12-27):** the exact combined pacing and
+frame-input candidate passed native functional checks and a supervised
+half-hour physical Pi Zero 2 W test. See
+[combined qualification](PICO_OPTIMIZATION_ACCEPTANCE.md). The estimates
+and pending gates below describe the original independent proposal, not
+the later combined measured result.
 
 Measured on original physical Pi Zero 2 W Rev 1.0 (Debian 13 aarch64,
 140-pixel circular panel) using the same exact seed992/meadow/clock-daynight/
@@ -41,8 +48,9 @@ underbudget/overrun, 1ms yield, idle40ms, live rate increase/decrease,
 resume after pause, uint64 counter wrap and long uptime, bounded polling,
 no catchup, never exceed target. PASS. Added CTest
 terrarium-pico-pacing-check. Actual application native/SDL/control/voyage
-and physical matched A/B gates remain pending; separate fresh approval
-required before board build/testing. Do not deploy or publish this proof.
+and physical matched A/B gates were pending at the proposal stage;
+they were subsequently tested on the combined candidate. See the
+qualification above. No installation or public release was performed.
 
 Repeat with native compiler:
 ```sh
