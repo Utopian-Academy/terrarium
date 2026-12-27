@@ -2839,12 +2839,21 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
           uint32_t bh = hash3(cellId, epoch, 0xB2EAu);
           float life=float(age-std::floor(age));
           // In the surf zone it always breaks; offshore only sometimes.
-          bool breaking = shoal > 0.55f ||
-                          (bh % 100u) < (uint32_t)(10.f + 60.f * over);
-          if (breaking) {
+          // The same stable per-crest rank determines coverage. Ease its
+          // crossing over twelve rank units: the old binary comparison
+          // could drop a fully developed offshore crest in one millisecond.
+          // Centre on the previous rank+1 threshold to keep mean density;
+          // strong crests and the unconditionally breaking surf are intact.
+          float gate = 1.f;
+          if (shoal <= 0.55f) {
+            float rank = float(bh % 100u) + 1.f;
+            gate = std::clamp((10.f + 60.f * over - rank + 6.f) / 12.f, 0.f, 1.f);
+            gate = gate * gate * (3.f - 2.f * gate);
+          }
+          if (gate > 0.f) {
             float fade = shoal > 0.55f ? 1.f
                                        : std::sin(3.14159f * std::clamp(life, 0.f, 1.f));
-            float f = std::min(1.f, over * (0.9f + 1.4f * shoal)) * fade;
+            float f = std::min(1.f, over * (0.9f + 1.4f * shoal)) * fade * gate;
             r = (int)(r + (236 - r) * f);
             g = (int)(g + (246 - g) * f);
             b = (int)(b + (252 - b) * f);
@@ -2874,11 +2883,25 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
           }
         }
 
-        // Spindrift blowing off the biggest crests.
-        if (surf > 0.55f && shoal < 0.5f) {
-          uint32_t sp = hash3((uint32_t)x, uint32_t(int64_t(y)+int64_t(waterT*3.)),
+        // Spindrift blowing off the biggest crests. A spray filament
+        // gathers and falls back instead of switching its complete 60-level
+        // highlight at the crest threshold or a shared 3 Hz epoch boundary.
+        if (surf > 0.52f && shoal < 0.5f) {
+          double age = waterT * 3. + double((h >> 12) & 1023u) / 1024.;
+          int64_t epoch = int64_t(age);
+          uint32_t sp = hash3((uint32_t)x, uint32_t(int64_t(y)+epoch),
                               w.worldSeed ^ 0x5D1F7u);
-          if ((sp % 90u) == 0u) { r += 55; g += 60; b += 62; }
+          // Match the old mean density after the ~88% lifetime envelope;
+          // peak brightness is unchanged.
+          if ((sp % 79u) == 0u) {
+            float gate = std::clamp((surf - 0.52f) / 0.06f, 0.f, 1.f);
+            gate = gate * gate * (3.f - 2.f * gate);
+            float life = float(age - double(epoch));
+            float fade = std::clamp(std::min(life, 1.f-life) / 0.12f, 0.f, 1.f);
+            fade = fade * fade * (3.f - 2.f * fade);
+            float f = gate * fade;
+            r += int(55.f*f); g += int(60.f*f); b += int(62.f*f);
+          }
         }
       }
     }

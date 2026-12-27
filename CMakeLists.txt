@@ -119,6 +119,14 @@ target_include_directories(terrarium-visual-motion-check PRIVATE src)
 include(CTest)
 if(BUILD_TESTING)
   add_test(NAME terrarium-visual-motion-check COMMAND terrarium-visual-motion-check)
+  # Fixed 200-cell shelf fixture: use identical size across contact/panel
+  # build configurations so a rare crest transition cannot lose coverage.
+  add_executable(terrarium-foam-continuity-check
+    tools/terrarium_foam_continuity_check.cpp src/terrarium_core.cpp)
+  target_compile_definitions(terrarium-foam-continuity-check PRIVATE TERRA_W=200 TERRA_H=200)
+  target_include_directories(terrarium-foam-continuity-check PRIVATE src)
+  add_test(NAME terrarium-foam-continuity-check
+    COMMAND terrarium-foam-continuity-check 2.0 992 --verify)
 endif()
 
 # Real desktop glyph color and shared pixel calendar regression.
@@ -214,6 +222,12 @@ if(TERRARIUM_BUILD_PLUGIN)
       target_compile_definitions(terrarium-plugin-editor-check PRIVATE DISTRHO_PLUGIN_TARGET_STATIC)
       target_link_libraries(terrarium-plugin-editor-check PRIVATE terrarium-vat-dsp)
       add_test(NAME terrarium-plugin-editor-check COMMAND terrarium-plugin-editor-check)
+      add_executable(terrarium-plugin-render-parity-check
+        tools/terrarium_plugin_render_parity_check.cpp
+        plugin/dpf/distrho/DistrhoPluginMain.cpp)
+      target_compile_definitions(terrarium-plugin-render-parity-check PRIVATE DISTRHO_PLUGIN_TARGET_STATIC)
+      target_link_libraries(terrarium-plugin-render-parity-check PRIVATE terrarium-vat-dsp)
+      add_test(NAME terrarium-plugin-render-parity-check COMMAND terrarium-plugin-render-parity-check)
     endif()
   else()
     message(WARNING "TERRARIUM_BUILD_PLUGIN is ON but plugin/dpf is missing; "

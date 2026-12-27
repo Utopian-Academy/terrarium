@@ -10,6 +10,12 @@
 static Uint64 clockMs=0;
 static unsigned stage=0,frames=0,failures=0;
 static const bool voyage=std::getenv("TEST_VOYAGE_GEOM")!=nullptr;
+static const bool injectFailure=std::getenv("TEST_PRESENT_FAILURE")!=nullptr;
+static const bool failOnExpose=std::getenv("TEST_PRESENT_EXPOSE")!=nullptr;
+static const bool injectClear=std::getenv("TEST_PRESENT_CLEAR")!=nullptr;
+static unsigned lockFailures=0,copyFailures=0,clearFailures=0,badPresent=0;
+static bool operationFailed=false;
+static bool failedLockThisFrame=false,failedCopyThisFrame=false;
 static const bool noEdit=std::getenv("TEST_NO_GEOM")!=nullptr;
 extern "C" int clock_gettime(clockid_t id, struct timespec* tp) noexcept {
  if(id==CLOCK_REALTIME||id==CLOCK_MONOTONIC){
@@ -39,8 +45,39 @@ extern "C" int SDL_PollEvent(SDL_Event* e){
  if(e&&stage==4&&clockMs>=(voyage?106000:5000)){++stage;std::memset(e,0,sizeof(*e));e->type=SDL_QUIT;return 1;}
  return real(e);
 }
+extern "C" int SDL_LockTexture(SDL_Texture* texture,const SDL_Rect* rect,void** pixels,int* pitch){
+ using F=int(*)(SDL_Texture*,const SDL_Rect*,void**,int*);
+ static auto real=(F)dlsym(RTLD_NEXT,"SDL_LockTexture");
+ operationFailed=false;failedLockThisFrame=failedCopyThisFrame=false;
+ if(injectFailure&&stage==2&&!lockFailures){
+  ++lockFailures;operationFailed=failedLockThisFrame=true;
+  std::fprintf(stderr,"FAULT lock %llu\n",(unsigned long long)clockMs);
+  return SDL_SetError("intentional lock failure");
+ }
+ return real(texture,rect,pixels,pitch);
+}
+extern "C" int SDL_RenderClear(SDL_Renderer* renderer){
+ using F=int(*)(SDL_Renderer*);static auto real=(F)dlsym(RTLD_NEXT,"SDL_RenderClear");
+ if(injectFailure&&injectClear&&stage==3&&!clearFailures){
+  ++clearFailures;operationFailed=true;
+  std::fprintf(stderr,"FAULT clear %llu\n",(unsigned long long)clockMs);
+  return SDL_SetError("intentional clear failure");
+ }
+ return real(renderer);
+}
+extern "C" int SDL_RenderCopy(SDL_Renderer* renderer,SDL_Texture* texture,const SDL_Rect* src,const SDL_Rect* dst){
+ using F=int(*)(SDL_Renderer*,SDL_Texture*,const SDL_Rect*,const SDL_Rect*);
+ static auto real=(F)dlsym(RTLD_NEXT,"SDL_RenderCopy");
+ if(injectFailure&&stage==(failOnExpose?4u:3u)&&!copyFailures){
+  ++copyFailures;operationFailed=failedCopyThisFrame=true;
+  std::fprintf(stderr,"FAULT copy %llu\n",(unsigned long long)clockMs);
+  return SDL_SetError("intentional copy failure");
+ }
+ return real(renderer,texture,src,dst);
+}
 extern "C" void SDL_RenderPresent(SDL_Renderer* r){
  using F=void(*)(SDL_Renderer*);static auto real=(F)dlsym(RTLD_NEXT,"SDL_RenderPresent");
+ if(operationFailed){++badPresent;std::fprintf(stderr,"FAULT presented %llu %s\n",(unsigned long long)clockMs,failedLockThisFrame?"lock":failedCopyThisFrame?"copy":"clear");}
  int w=0,h=0;SDL_GetRendererOutputSize(r,&w,&h);static std::vector<uint32_t> px;px.resize(size_t(w)*h);
  if(w>0&&h>0&&SDL_RenderReadPixels(r,nullptr,SDL_PIXELFORMAT_ARGB8888,px.data(),w*4)==0){
   uint64_t d=1469598103934665603ull;for(uint32_t q:px){d^=q;d*=1099511628211ull;}
@@ -52,4 +89,4 @@ extern "C" void SDL_SetWindowTitle(SDL_Window* w,const char* title){
  using F=void(*)(SDL_Window*,const char*);static auto real=(F)dlsym(RTLD_NEXT,"SDL_SetWindowTitle");
  if(title)std::fprintf(stderr,"TITLE %llu %s\n",(unsigned long long)clockMs,title);real(w,title);
 }
-__attribute__((destructor)) static void report(){std::fprintf(stderr,"GEOMETRY_TEST frames=%u stages=%u failures=%u\n",frames,stage,failures);}
+__attribute__((destructor)) static void report(){std::fprintf(stderr,"GEOMETRY_TEST frames=%u stages=%u failures=%u\n",frames,stage,failures);if(injectFailure)std::fprintf(stderr,"FAULT_SUMMARY lock=%u clear=%u copy=%u bad_present=%u\n",lockFailures,clearFailures,copyFailures,badPresent);}

@@ -235,6 +235,10 @@ int main(int argc, char** argv) {
   if (!opt.calibrate) seedWorld(world, rng, opt.biome);
 
   bool running = true, paused = false, dirty = true;
+  // Failed presentation is an independent repaint request, never a
+  // simulation/animation advance. In particular, retry a failed paused
+  // geometry/expose at the last displayed animation time.
+  bool retryPresentation = false;
   int tick = 0, tps = opt.tps;
   std::string banner = "calm";
   Uint32 lastTickMs = SDL_GetTicks();
@@ -409,7 +413,7 @@ int main(int argc, char** argv) {
 
     // Poll live geometry while idle, including a paused world. The getter
     // caches disk reads, so idle checking does not redraw every loop.
-    const bool pollGeometry = dirty || repaint || paused || opt.calibrate;
+    const bool pollGeometry = dirty || repaint || retryPresentation || paused || opt.calibrate;
     PanelGeom pg;
     if (pollGeometry) pg = displayPanel();
     const int panelN =
@@ -421,17 +425,18 @@ int main(int argc, char** argv) {
     if (pollGeometry &&
         (panelN != lastPanelN || panelX != lastPanelX || panelY != lastPanelY))
       repaint = true;
-    if (dirty || repaint) {
+    if (dirty || repaint || retryPresentation) {
       const int cropX = (W - panelN) / 2;
       const int cropY = (H - panelN) / 2;
 
       void* pixels = nullptr;
       int pitch = 0;
       const bool uploaded = SDL_LockTexture(frame, nullptr, &pixels, &pitch) == 0;
+      double animT = lastFrameAnimT;
       if (uploaded) {
         // Geometry/expose events alone repaint the current presentation;
         // they must not advance a frozen wave, cloud or voyage phase.
-        double animT = dirty ? visualSeconds() : lastFrameAnimT;
+        animT = dirty ? visualSeconds() : lastFrameAnimT;
         // The camera is ALWAYS 1:1. There used to be a gentle push-in across
         // the crossing — a nice idea on a screen, a bad one here. A 1.10x
         // zoom on a 140-cell panel lands every cell between two LEDs, so all
@@ -559,38 +564,42 @@ int main(int argc, char** argv) {
           }
         }
         SDL_UnlockTexture(frame);
-        lastFrameAnimT = animT;
       }
-      SDL_RenderClear(ren);
+      // A failed lock leaves the texture contents unspecified. Clear/copy
+      // failures likewise leave an incomplete backbuffer. Never present it
+      // or acknowledge new geometry until the complete draw succeeded.
+      bool presented = uploaded && SDL_RenderClear(ren) == 0;
       SDL_Rect src{cropX, cropY, panelN, panelN};
-      if (opt.fullscreen) {
+      if (presented && opt.fullscreen) {
         // Fullscreen drives a specific physical panel: blit the panel's
         // square of the world 1:1 at the offset the disc actually starts at
         // (default top-left), rest of the framebuffer stays black.
         SDL_Rect dst{panelX, panelY, panelN * opt.scale, panelN * opt.scale};
-        SDL_RenderCopy(ren, frame, &src, &dst);
-      } else {
-        SDL_RenderCopy(ren, frame, &src, nullptr);
+        presented = SDL_RenderCopy(ren, frame, &src, &dst) == 0;
+      } else if (presented) {
+        presented = SDL_RenderCopy(ren, frame, &src, nullptr) == 0;
       }
-      SDL_RenderPresent(ren);
-      dirty = !uploaded;
-      if (uploaded) {
+      retryPresentation = !presented;
+      if (presented) {
+        SDL_RenderPresent(ren);
+        dirty = false;
+        lastFrameAnimT = animT;
         lastPanelN = panelN; lastPanelX = panelX; lastPanelY = panelY;
-      }
 
-      char title[200];
-      if (opt.calibrate) {
-        std::snprintf(title, sizeof(title),
-                      "terrarium-pico CALIBRATE | world %dx%d | panel %d @ %d,%d",
-                      W, H, panelN, panelX, panelY);
-      } else {
-        std::snprintf(title, sizeof(title),
-                      "terrarium-pico | %s | tick %d | %s | tps %d | panel %d%s",
-                      biomeName(world.biome), tick,
-                      weatherName(world.weather.state), tps, panelN,
-                      paused ? " | PAUSED" : "");
+        char title[200];
+        if (opt.calibrate) {
+          std::snprintf(title, sizeof(title),
+                        "terrarium-pico CALIBRATE | world %dx%d | panel %d @ %d,%d",
+                        W, H, panelN, panelX, panelY);
+        } else {
+          std::snprintf(title, sizeof(title),
+                        "terrarium-pico | %s | tick %d | %s | tps %d | panel %d%s",
+                        biomeName(world.biome), tick,
+                        weatherName(world.weather.state), tps, panelN,
+                        paused ? " | PAUSED" : "");
+        }
+        SDL_SetWindowTitle(win, title);
       }
-      SDL_SetWindowTitle(win, title);
     }
 
 #ifdef TERRA_PICO_PROF
