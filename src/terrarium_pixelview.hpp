@@ -7,6 +7,7 @@
 #pragma once
 
 #include "terrarium_core.hpp"
+#include "terrarium_pixelview_inputs.hpp"
 
 struct PixelviewRGB {
   uint8_t r = 0, g = 0, b = 0;
@@ -1735,7 +1736,7 @@ inline void pixelviewSkyCell(const World& w, int x, int y, double visualT,
   //
   // One multiply at the exit is the only version of this that cannot rot: the
   // next thing that flies past cannot forget to be dimmable.
-  float br = displayBrightness();
+  float br = pixelviewFrameBrightness();
   rr *= br; gg *= br; bb *= br;
 }
 
@@ -2411,7 +2412,7 @@ inline void pixelviewHarmonise(float& rr, float& gg, float& bb, float amt,
   gg += (-0.5f * shadow + 3.5f * high) * amt;
   bb += ( 8.0f * shadow - 5.0f * high) * amt;
 
-  if (displayBgMode() != 1) {
+  if (pixelviewFrameBg() != 1) {
     float lift = shadow * 7.0f * amt;
     rr += lift * 0.85f; gg += lift * 0.90f; bb += lift;
   }
@@ -2530,18 +2531,18 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
   // be discarded, including the ground cloud-shadow sample.
   if (w.biome == SKY) {
     float rr=0.f,gg=0.f,bb=0.f;
-    Daylight dl=daylightNow(tick);
+    Daylight dl=pixelviewFrameDaylight(tick);
     pixelviewSkyCell(w, x, y, visualT, dl, rr, gg, bb);
     // Only the split tone and black lift, never the chroma ceiling: the
     // balloons and the mane are the point.
-    pixelviewHarmonise(rr, gg, bb, displayHarmony(), 0.0f);
-    float lift = displayLift();
+    pixelviewHarmonise(rr, gg, bb, pixelviewFrameHarmony(), 0.0f);
+    float lift = pixelviewFrameLift();
     if (lift > 1.001f) {
       rr = 255.f * (1.f - std::pow(1.f - std::clamp(rr / 255.f, 0.f, 1.f), lift));
       gg = 255.f * (1.f - std::pow(1.f - std::clamp(gg / 255.f, 0.f, 1.f), lift));
       bb = 255.f * (1.f - std::pow(1.f - std::clamp(bb / 255.f, 0.f, 1.f), lift));
     }
-    float ck2 = displayContrast();
+    float ck2 = pixelviewFrameContrast();
     if (ck2 != 1.0f) {
       rr = (rr - 128.f) * ck2 + 128.f;
       gg = (gg - 128.f) * ck2 + 128.f;
@@ -2553,10 +2554,10 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
   // Small stable per-cell jitter so flat areas read as texture, not banding.
   uint32_t h = hash3((uint32_t)x, (uint32_t)y, w.worldSeed);
   int j = (int)(h & 15u) - 8;
-  const SeasonPosition seasonPos=seasonPositionAt(tick);
+  const SeasonPosition seasonPos=pixelviewFrameSeason(tick);
   Season season=seasonPos.season;
   const float seasonalEntry=seasonEntryBlend(seasonPos.phase);
-  bool liveSnow = (g_weatherMode == 1 && liveWeatherNow().snowing);
+  bool liveSnow = pixelviewFrameLiveSnow();
   bool snowy = liveSnow ||
                (season == WINTER && w.biome != TROPICAL && w.biome != DESERT);
 
@@ -2771,7 +2772,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
         // dead flat. So it is a live knob (~/.terrarium-swell, `vat swell`),
         // judged on the panel. Inshore the gain always climbs regardless —
         // the breaking surf is not up for negotiation.
-        float offshore = 0.06f + 0.80f * displaySwell();
+        float offshore = 0.06f + 0.80f * pixelviewFrameSwell();
         float gain = offshore + (1.15f - offshore) * shoal;
         float t01 = std::clamp(surf * gain + 0.5f, 0.f, 1.f);
         int lvl = std::clamp((int)(t01 * 11.999f), 0, 11);
@@ -2801,7 +2802,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
         // scatters off the wave faces, not from bands of colour. Density
         // follows the slope, so the sets are still legible as movement.
         if (shoal < 0.45f) {
-          float slope = std::fabs(swell) * (1.25f - 0.5f * displaySwell());
+          float slope = std::fabs(swell) * (1.25f - 0.5f * pixelviewFrameSwell());
           // Give each glint its own lifetime and stable selection. The
           // old modulo-by-integer-density test reselected unrelated pixels
           // whenever the slope crossed a rounding boundary, and all pixels
@@ -3036,7 +3037,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
       case 's': r = 205 + j; g = 185 + j; b = 130; break;
       case 'c': r = 90; g = 170 + j; b = 100; break;
       default:
-        if (displayBgMode() == 1) { r = g = b = 0; }             // oled: true black
+        if (pixelviewFrameBg() == 1) { r = g = b = 0; }             // oled: true black
         else pixelviewBiomeSoil(w.biome, j, x, y, w.worldSeed, r, g, b);
         break;
     }
@@ -3122,7 +3123,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
       case 'M': r = 150; g = 140; b = 178; break;
       case 's': r = 168; g = 150; b = 190; break;
       case '.': default:
-        if (displayBgMode() == 1) { r = g = b = 0; }
+        if (pixelviewFrameBg() == 1) { r = g = b = 0; }
         else {
           r = 34 + (int)(14.f * tide2) + j / 2;
           g = 24 + j / 2;
@@ -3376,8 +3377,8 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
   // Cloud shadow + smooth day/night cycle (dawn gold, dusk amber, cool
   // moonlit nights — never a hard brightness step).
   float shade = 1.0f - (pixelviewCloudAt(w, x, y) / 255.0f) * 0.35f;
-  Daylight dl = daylightNow(tick);
-  float bright = shade * (0.38f + 0.62f * dl.level) * displayBrightness();
+  Daylight dl = pixelviewFrameDaylight(tick);
+  float bright = shade * (0.38f + 0.62f * dl.level) * pixelviewFrameBrightness();
   float rr = (float)r * bright * (1.f + 0.20f * dl.warm);
   float gg = (float)g * bright * (1.f + 0.04f * (dl.warm > 0.f ? dl.warm : 0.f));
   float bb = (float)b * bright * (1.f - 0.18f * dl.warm);
@@ -3386,7 +3387,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
   // spring. They blow with the wind, which also makes the wind visible.
   if (w.biome != TROPICAL && w.biome != ALIEN && d == 0 && e == ' ' &&
       (season == AUTUMN || season == SPRING)) {
-    float br2 = displayBrightness();
+    float br2 = pixelviewFrameBrightness();
     const auto& motion=visualMotionAt(w,visualT);
     uint32_t lh = hash3((uint32_t)(int64_t(x)-int64_t(motion.leafX)),
                         (uint32_t)(int64_t(y)-int64_t(motion.leafY)),
@@ -3410,13 +3411,13 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
   if (dl.level < 0.30f && season != WINTER && d == 0 && e == ' ' &&
       (w.biome == MEADOW || w.biome == WETLAND || w.biome == TROPICAL)) {
     uint32_t fh = hash3((uint32_t)x, (uint32_t)y, 0xF12EF1u ^ w.worldSeed);
-    float p = pixelviewMote(fh, animT, 6.0f, 1600u, 2.0f) * displayBrightness();
+    float p = pixelviewMote(fh, animT, 6.0f, 1600u, 2.0f) * pixelviewFrameBrightness();
     rr += 200.f * p; gg += 215.f * p; bb += 90.f * p;
   }
 
   // ---- The city after dark (and its traffic, which never stops) ----
   if (w.biome == CITY) {
-    const float br = displayBrightness();
+    const float br = pixelviewFrameBrightness();
     const float night = std::clamp(1.0f - dl.level / 0.60f, 0.0f, 1.0f);
     const float fx = (float)x, fy = (float)y;
 
@@ -3678,7 +3679,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
     float a1 = std::sin(aph + animT * 0.50f);  a1 = a1 > 0.f ? a1 * a1 : 0.f;
     float a2 = std::sin(aph * 0.7f - animT * 0.33f + 2.1f);
     a2 = a2 > 0.f ? a2 * a2 : 0.f;
-    float br = displayBrightness();
+    float br = pixelviewFrameBrightness();
     rr += 14.f * a2 * br;
     gg += (26.f * a1 + 10.f * a2) * br;
     bb += (16.f * a1 + 22.f * a2) * br;
@@ -3686,7 +3687,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
 
   // Desert night: starlight twinkle, and now and then a shooting star.
   if (w.biome == DESERT && dl.level < 0.25f) {
-    float br = displayBrightness();
+    float br = pixelviewFrameBrightness();
     uint32_t st = hash3((uint32_t)x, (uint32_t)y, 0xDE5E27u ^ w.worldSeed);
     {
       float p = pixelviewMote(st, animT, 5.0f, 1900u, 3.0f) * br;
@@ -3717,7 +3718,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
   // grade and scaled by how dark it has got, so the world inverts from a
   // strange daylight into a glowing one.
   if (w.biome == ALIEN) {
-    const float br = displayBrightness();
+    const float br = pixelviewFrameBrightness();
     const float dark = std::clamp(1.0f - dl.level, 0.0f, 1.0f);
     if (e == ' ' && d == 0) {
       float emit = 0.f;
@@ -3869,7 +3870,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
     uint32_t sp2 = hash3((uint32_t)x, yy, 0xA11E17u ^ w.worldSeed);
     if ((sp2 % 1500u) == 0u) {
       float p = (0.55f + 0.45f * std::sin(animT * 1.6f + (float)(sp2 & 63u))) *
-                displayBrightness();
+                pixelviewFrameBrightness();
       if (sp2 & 64u) { rr += 90.f * p; gg += 200.f * p; bb += 210.f * p; }
       else           { rr += 200.f * p; gg += 80.f * p; bb += 220.f * p; }
     }
@@ -3878,7 +3879,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
   // Day life, one signature per biome: butterflies, dragonfly glints,
   // heat shimmer, snow glitter, prismatic motes.
   if (dl.level > 0.85f) {
-    float br = displayBrightness();
+    float br = pixelviewFrameBrightness();
     if ((w.biome == MEADOW || w.biome == TROPICAL) && d == 0 && e == ' ' &&
         season != WINTER) {
       uint32_t bh = hash3((uint32_t)x, (uint32_t)y, 0xB77E12u ^ w.worldSeed);
@@ -3983,7 +3984,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
   // OCEAN biome both get it.
   if (hasOpenSea(w)) {
     PixelviewCast& C = pixelviewCast(animT);
-    float br = displayBrightness();
+    float br = pixelviewFrameBrightness();
     float fx = (float)x, fy = (float)y;
     if (C.serpentUp) {
       for (int i = 0; i < 6; i += 2) {
@@ -4066,7 +4067,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
   // night); during an eruption the vent floods with lava light, embers
   // scatter downwind, and smoke hazes the slopes.
   if (w.ventX >= 0) {
-    float br = displayBrightness();
+    float br = pixelviewFrameBrightness();
     float vdx = (float)x - (float)w.ventX, vdy = (float)y - (float)w.ventY;
     float vd2 = vdx * vdx + vdy * vdy;
     bool erupting = (w.eruptEnd > tick);
@@ -4112,13 +4113,13 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
   // a chroma ceiling is precisely the wrong instrument to point at that.
   // Water keeps its own saturation (ceilAmt 0) — see pixelviewHarmonise.
   pixelviewHarmonise(rr, gg, bb,
-                     displayHarmony() * (w.biome == ALIEN ? 0.33f : 1.0f),
+                     pixelviewFrameHarmony() * (w.biome == ALIEN ? 0.33f : 1.0f),
                      d > 0 ? 0.0f : 1.0f);
 
   // Brightness lift (live). A 256-entry table, rebuilt only when the setting
   // moves, keeps this off the per-cell pow() path — it runs on a Pi Zero.
   {
-    float lift = displayLift();
+    float lift = pixelviewFrameLift();
     if (lift > 1.001f) {
       auto& cachedLift=pixelviewCachedLift();
       auto* lut=pixelviewLiftLut();
@@ -4134,7 +4135,7 @@ inline PixelviewRGB pixelviewCellColor(const World& w, int x, int y, int tick,
   }
 
   // User contrast (live, from the kiosk remote).
-  float ck = displayContrast();
+  float ck = pixelviewFrameContrast();
   if (ck != 1.0f) {
     rr = (rr - 128.f) * ck + 128.f;
     gg = (gg - 128.f) * ck + 128.f;
@@ -4199,3 +4200,15 @@ inline int& pixelviewMarineNext(){return pixelviewBoundCache->marineNext;}
 inline AlienHead& pixelviewCachedAlien(){return pixelviewBoundCache->alien;}
 inline float& pixelviewCachedLift(){return pixelviewBoundCache->cachedLift;}
 inline float* pixelviewLiftLut(){return pixelviewBoundCache->liftLut;}
+
+#if !defined(TERRARIUM_PICO_FRAME_INPUTS)
+#undef pixelviewFrameBrightness
+#undef pixelviewFrameContrast
+#undef pixelviewFrameLift
+#undef pixelviewFrameHarmony
+#undef pixelviewFrameSwell
+#undef pixelviewFrameBg
+#undef pixelviewFrameDaylight
+#undef pixelviewFrameSeason
+#undef pixelviewFrameLiveSnow
+#endif

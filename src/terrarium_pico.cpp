@@ -17,6 +17,7 @@
 
 #include "terrarium_core.hpp"
 #include "terrarium_pixelview.hpp"
+#include "terrarium_pico_pacing.hpp"
 
 #include <SDL.h>
 #include <array>
@@ -241,7 +242,7 @@ int main(int argc, char** argv) {
   bool retryPresentation = false;
   int tick = 0, tps = opt.tps;
   std::string banner = "calm";
-  Uint32 lastTickMs = SDL_GetTicks();
+  PicoTickPacer tickPacer(SDL_GetPerformanceCounter(), SDL_GetPerformanceFrequency());
 
   // Voyage mode: every driftMin minutes the view pans to a freshly grown
   // world in another biome — the porthole becomes a ship's window.
@@ -362,10 +363,9 @@ int main(int argc, char** argv) {
 #endif
 
     Uint32 now = SDL_GetTicks();
-    const Uint32 msPerTick = (Uint32)(1000 / std::max(1, tps));
     if (!running) break;
-    if (!opt.calibrate && !paused && now - lastTickMs >= msPerTick) {
-      lastTickMs = now;
+    if (!opt.calibrate && !paused &&
+        tickPacer.takeDue(SDL_GetPerformanceCounter(), tps)) {
       doTick();
     }
 
@@ -484,11 +484,15 @@ int main(int argc, char** argv) {
         static std::vector<uint32_t> baseA, baseB;
         if (!opt.calibrate) {
           baseA.resize((size_t)W * H);
-          for (int y=cropY; y<cropY+panelN; ++y)
-            for (int x=rowFirst[y]; x<rowLast[y]; ++x)
-              baseA[(size_t)y * W + x] = cellColor(world, x, y, tick, animT);
+          {
+            const PixelviewFrameInputScope inputs(tick);
+            for (int y=cropY; y<cropY+panelN; ++y)
+              for (int x=rowFirst[y]; x<rowLast[y]; ++x)
+                baseA[(size_t)y * W + x] = cellColor(world, x, y, tick, animT);
+          }
           if (panning) {
             baseB.resize((size_t)W * H);
+            const PixelviewFrameInputScope inputs(nextTick);
             for (int y=cropY; y<cropY+panelN; ++y)
               for (int x=rowFirst[y]; x<rowLast[y]; ++x)
                 baseB[(size_t)y * W + x] = cellColor(nextWorld, x, y, nextTick, animT);
@@ -607,8 +611,11 @@ int main(int argc, char** argv) {
     profRenderMs += profT3 - profT2;
 #endif
 
-    // Sleep the rest of the tick away; the Pi has no cycles to burn on spin.
-    SDL_Delay((opt.calibrate || paused) ? 40 : 15);
+    // Yield after a costly frame, but don't add a whole 15ms on top of
+    // work that already exceeded the requested tick interval. Idle polls
+    // stay bounded and pause/calibration retain their existing 40ms sleep.
+    SDL_Delay(tickPacer.delayMs(SDL_GetPerformanceCounter(), tps,
+                               opt.calibrate || paused));
 
 #ifdef TERRA_PICO_PROF
     // Rough section accounting for perf debugging (enabled via

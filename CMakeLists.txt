@@ -77,7 +77,7 @@ add_executable(terrarium-pico
 # e.g. 136 for a 136px round LED disc).
 set(TERRA_PICO_SIZE 200 CACHE STRING "pico world size in cells/pixels")
 target_compile_definitions(terrarium-pico PRIVATE
-  TERRA_W=${TERRA_PICO_SIZE} TERRA_H=${TERRA_PICO_SIZE} SDL_MAIN_HANDLED)
+  TERRA_W=${TERRA_PICO_SIZE} TERRA_H=${TERRA_PICO_SIZE} SDL_MAIN_HANDLED TERRARIUM_PICO_FRAME_INPUTS=1)
 target_include_directories(terrarium-pico PRIVATE ${SDL2_INCLUDE_DIRS})
 target_link_libraries(terrarium-pico PRIVATE ${SDL2_LIBRARIES})
 target_compile_options(terrarium-pico PRIVATE
@@ -118,6 +118,19 @@ target_compile_definitions(terrarium-visual-motion-check PRIVATE
 target_include_directories(terrarium-visual-motion-check PRIVATE src)
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(terrarium-pico-pacing-check tools/terrarium_pico_pacing_check.cpp)
+  target_include_directories(terrarium-pico-pacing-check PRIVATE src)
+  add_test(NAME terrarium-pico-pacing-check COMMAND terrarium-pico-pacing-check)
+  foreach(size 140 200)
+    add_executable(terrarium-pico-frame-inputs-${size}
+      tools/terrarium_pico_frame_inputs_check.cpp src/terrarium_core.cpp)
+    target_compile_definitions(terrarium-pico-frame-inputs-${size} PRIVATE
+      TERRA_W=${size} TERRA_H=${size} TERRARIUM_PICO_FRAME_INPUTS=1
+      TERRARIUM_PICO_FRAME_INPUTS_PROBE=1)
+    target_include_directories(terrarium-pico-frame-inputs-${size} PRIVATE src)
+    add_test(NAME terrarium-pico-frame-inputs-${size}
+      COMMAND terrarium-pico-frame-inputs-${size})
+  endforeach()
   add_test(NAME terrarium-visual-motion-check COMMAND terrarium-visual-motion-check)
   # Fixed 200-cell shelf fixture: use identical size across contact/panel
   # build configurations so a rare crest transition cannot lose coverage.
