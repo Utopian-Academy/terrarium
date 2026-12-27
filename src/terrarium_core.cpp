@@ -2095,7 +2095,12 @@ static float biomeWetTarget(Biome b) {
 }
 
 static void stepWater(World& w, Rng& r) {
-  Water next = w.water;
+  // This pass is already sequential: every flow reads and writes the same
+  // evolving grid. Preserve the original pre-flow wet fraction, then edit
+  // the owned water grid directly instead of allocating a duplicate per tick.
+  const float wetOver = wetFraction(w) -
+      (biomeWetTarget(w.biome) + (w.island ? 0.30f : 0.f));
+  Water& next = w.water;
 
   // Island mode: the map edge is open sea — keep it topped up so the
   // ocean ring never drains away.
@@ -2113,8 +2118,6 @@ static void stepWater(World& w, Rng& r) {
   // Homeostat, source side: springs throttle as the world exceeds its
   // biome's wet target (sinks strengthen in waterSinks — the two together
   // guarantee an equilibrium instead of hoping the tuning balances).
-  const float wetOver = wetFraction(w) -
-      (biomeWetTarget(w.biome) + (w.island ? 0.30f : 0.f));
 
 
   // Persistent springs: keep rivers/lakes alive long-term.
@@ -2230,7 +2233,6 @@ for (int k=0; k<moves; ++k) {
   }
 
   for (int y=0;y<H;++y) for (int x=0;x<W;++x) next[y][x] = (uint8_t)std::min<int>(7, next[y][x]);
-  w.water.swap(next);
 }
 
 
