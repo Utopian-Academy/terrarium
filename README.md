@@ -1,69 +1,194 @@
+<div align="center">
+
 # Terrarium
 
-A Dwarf-Fortress-inspired ecosystem simulator that plays music. Weather,
-water, flora, and fauna evolve on a 200-cell-wide world; a mod matrix turns
-70 live ecosystem signals (water level, wind, stress, panic, swarm cohesion,
-"trickster mischief"…) into melody, expression, and MIDI CC — either through
-the built-in FluidSynth soundfont engine or by taking over any external
-synth/VST via MIDI.
+**A little world that lives, changes, and plays music.**
 
-## Builds
+Open-source ecosystem simulation · generative MIDI instrument · pixel garden<br>
+Desktop, Pico display, and CLAP / VST3 / LV2
+
+<img src="docs/media/terrarium-pico-motion.gif" alt="Terrarium's native Pico meadow, tropical and ocean worlds moving in parallel; plants, water and weather evolve." width="924">
+
+<sub>Five seconds of real simulation output, sampled at 12 fps. Native 200 × 200 pixel renderer, enlarged for viewing; not a hardware performance benchmark.</sub>
+
+[Explore the worlds](#nine-small-worlds) · [Try it](#build-and-run) · [Make music](#your-world-is-an-instrument) · [Pico display](#a-living-pixel-garden)
+
+</div>
+
+Terrarium is a Dwarf-Fortress-inspired ecosystem simulator and musical instrument.
+It grows a miniature world where water flows, weather changes, flora grows and
+fauna moves. The world keeps evolving rather than replaying a prerecorded
+animation. 70 live ecosystem signals can feed a modulation matrix, turning
+conditions such as water, wind, stress, swarm cohesion and stranger events into
+generative melody, expression and MIDI CC.
+
+Watch the ecosystem alone, let it play through a SoundFont, or route its notes
+and modulation to your own synthesizers.
+
+> **Project status:** current public source v0.70.05, including unreleased
+> source improvements. There is no packaged public release yet. Build from
+> source; see [changes](CHANGES.md) and the test notes linked below.
+
+## Nine small worlds
+
+<img src="docs/media/terrarium-biomes.png" alt="Nine labelled real native Pico captures: meadow, wetland, alpine, alien, tropical, desert, city, ocean, sky." width="960">
+
+From wooded meadows and wetlands to tropical islands, deserts, the city,
+open water, alien landscapes and a world seen from beneath the clouds.
+Weather, water, seasons and ecology develop over time; each biome has
+its own palette, inhabitants and visual character.
+
+*All images are deterministic captures of the public v0.70.05 source,
+not illustrations, private palettes or photographs of a physical display.
+[Capture methods and exact source](docs/media/README.md).*
+
+## Two ways to see the world
+
+### Desktop — a tiny glyph universe
+
+<img src="docs/media/terrarium-desktop-glyphs.png" alt="Native SDL2 desktop Terrarium tropical ecosystem, composed of colorful 8-bit glyphs for terrain, plants, water and animals." width="100%">
+
+The desktop standalone has a detailed glyph renderer, simulation controls,
+menu pages, mixer and modulation matrix. Hide the interface to watch the
+ecosystem; bring it back when you want to shape its behavior.
+
+### A living pixel garden
+
+Pico uses one pixel per world cell, with the same simulation driving an
+intentionally compact, silent display. Build at a size that suits a square
+or circular panel. The default is 200 × 200; a 140-cell circular panel
+can be configured separately.
+
+A bounded comparison on one Raspberry Pi Zero 2 W with a real 140 × 140
+circular panel measured 30.306 completed presentation calls per second
+over 29m41s on the exact tested combined pacing/render-input candidate.
+That is **application cadence**, not panel scanout or a general frame-rate
+guarantee. Other hardware and modes require their own qualification.
+[Physical test details and limits](docs/PICO_OPTIMIZATION_ACCEPTANCE.md).
+
+## Your world is an instrument
+
+<img src="docs/media/terrarium-desktop-modmap.png" alt="Actual desktop MODMAP menu with three example mappings configured from water, wind and raininess to expression, brightness and pan, plus empty slots." width="100%">
+
+Terrarium's 70 modulation sources expose living conditions and events from the
+world. Twelve assignable matrix slots let you choose a source, destination,
+amount and smoothing. Use its built-in SoundFont engine or send external MIDI
+to a synth or DAW; the plugin builds are MIDI generators, not bundled synths.
+
+A few examples to try in the MODMAP page:
+
+| World signal | Map it to | What to listen for |
+| --- | --- | --- |
+| `water_view` (00) | CC74 brightness | Water changes the destination's timbre if it responds to CC74 |
+| `wind_mag` (16) | Pan | Wind moves the world’s musical expression across stereo |
+| `raininess` (19) | CC11 expression | Rain gently changes expression on a compatible instrument |
+
+Choose your own instrument and adjust the amount and smoothing to taste.
+The above is an **example mapping**, not a shipped patch. No audio or
+MIDI delivery is implied by the screenshot.
+
+## Build and run
 
 | Target | What it is |
 |---|---|
-| `terrarium` | Desktop app (SDL2): glyph renderer, menus, mod matrix editor, FluidSynth + ALSA MIDI out |
-| `terrarium-pico` | 200x200-pixel build for very low-power hardware (Raspberry Pi Zero): one pixel per world cell, no audio |
-| `terrarium-vat` | CLAP / VST3 / LV2 plugin (MIDI generator): the sim runs inside your DAW and plays whatever you route it to |
+| `terrarium` | Desktop app (SDL2): 200-cell-wide glyph world, menus, mixer, modulation and optional FluidSynth + ALSA MIDI |
+| `terrarium-pico` | Silent one-pixel-per-cell build for low-power displays; default 200 × 200, configurable world size |
+| `terrarium-vat` | CLAP / VST3 / LV2 plugin: independent simulation MIDI generators for a DAW |
+
+**Linux desktop or Pico** (Debian/Ubuntu example):
 
 ```sh
-# deps (Debian/Ubuntu): cmake g++ libsdl2-dev
-#   optional synth:  libfluidsynth-dev libpipewire-0.3-dev
-#   optional MIDI:   libasound2-dev
-#   optional plugin: use the tested DPF checkout below.
+git clone https://github.com/Utopian-Academy/terrarium.git
+cd terrarium
+sudo apt install cmake g++ pkg-config libsdl2-dev
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DTERRARIUM_BUILD_PLUGIN=OFF
+cmake --build build --target terrarium terrarium-pico -j2
 
-cmake -S . -B build -DTERRARIUM_USE_FLUIDSYNTH=ON
-cmake --build build -j$(nproc)
+# Observe the desktop world with no audio output.
+./build/terrarium --windowed --biome tropical
 
-./build/terrarium --windowed --synth --sf2 path/to/font.sf2   # standalone
-./build/terrarium --midi                                      # MIDI-only (play external synths)
-./build/terrarium-pico --scale 3                              # pixel build
-# plugin artifacts: build/bin/terrarium-vat.{clap,vst3,lv2}
+# Preview a pixel world in a window; no special display hardware required.
+./build/terrarium-pico --biome ocean --scale 3
+
+# Match a round 140-pixel panel (preview first; calibration is available).
+./build/terrarium-pico --biome meadow --panel 140 --circle --scale 3
 ```
 
-For a reproducible plugin build, the verified DPF/Pugl checkout is:
+To compile a smaller 140 × 140 world, configure a separate build with
+`-DTERRA_PICO_SIZE=140`. Panel crop size and world size are separate.
+Use `--calibrate` to see the round alignment target. On a low-memory Pi,
+build one job at a time (`-j1`) and test windowed before enabling fullscreen.
+
+**Audio:** install the optional libraries for the output you actually use:
+
+```sh
+sudo apt install libfluidsynth-dev libasound2-dev
+cmake -S . -B build -DTERRARIUM_BUILD_PLUGIN=OFF -DTERRARIUM_USE_FLUIDSYNTH=ON
+cmake --build build --target terrarium -j2
+./build/terrarium --windowed --synth --sf2 path/to/font.sf2
+# Linux ALSA MIDI output, to a synth/host you connect yourself:
+./build/terrarium --windowed --midi
+```
+
+PipeWire (`libpipewire-0.3-dev`) is optional. SoundFonts are not distributed;
+choose your own and check its license.
+
+### Plugin in a DAW
+
+For the reproducible plugin build, the verified DPF/Pugl checkout is:
 
 ```sh
 git clone --no-checkout https://github.com/DISTRHO/DPF.git plugin/dpf
 git -C plugin/dpf checkout --detach b2db699be0a10fb06690313ac5e097bfb4fe5d66
 git -C plugin/dpf submodule update --init --recursive
 # Pugl: 0d2d0342b9921f1bbd988d53ed5e65bc1cb95213
+cmake -S . -B build-plugin -DCMAKE_BUILD_TYPE=Release -DTERRARIUM_BUILD_PLUGIN=ON
+cmake --build build-plugin -j2
+# plugin artifacts: build-plugin/bin/terrarium-vat.{clap,vst3,lv2}
 ```
 
-The pinned framework's legal short-read state-stream issue is tracked in
+Route generated MIDI to the instrument of your choice. Multiple plugin DSP
+instances have independent simulation controls, MIDI gates and composition
+state. CLAP uses DPF's exact DSP-instance pointer for independently routed
+editor frames. VST3 retains its existing controller ABI and legacy
+single-instrument editor; LV2's separate editor is unconnected.
+
+**Known limits:** The engine is not hard-realtime-safe. The pinned
+framework's legal short-read state-stream issue is tracked in
 [host state acceptance](docs/HOST_STATE_ACCEPTANCE.md); no patched framework
-is silently substituted here.
+is silently substituted here. Plugin and physical host acceptance remain
+separate from source builds.
 
-Keys: SPACE pause · `.` step · `[ ]` speed · `r` reseed · `b` biome morph ·
-TAB menu pages · `M`/`F1` hide UI · `O` MIDI out · `K` key · `S` scale ·
-MODMAP page: arrows + `+/-` edit, `E` enable · F11 fullscreen · ESC quit.
+## Controls
 
-Multiple plugin DSP instances have independent simulation controls, MIDI
-gates, and composition state. CLAP uses DPF's exact DSP-instance pointer
-for independently routed editor frames. VST3 retains its existing controller
-ABI and legacy single-instrument editor; LV2's separate editor is unconnected.
-The engine is not hard-realtime-safe.
+| Key | Action |
+| --- | --- |
+| SPACE / `.` | Pause / single step |
+| `[` / `]` | Slow down / speed up |
+| `r` / `b` | Reseed / biome morph |
+| TAB / M or F1 | Change desktop menu page / hide interface |
+| O / K / S | Desktop MIDI out / key / scale |
+| MODMAP: arrows, +/- , E | Select and edit a mapping; enable |
+| F11 / ESC | Fullscreen / quit |
 
 Patches (mod matrix, chaos weights, voices, mixer, key/scale) autosave to
-`~/.config/terrarium/patch.txt` and are shared by the standalone and the
-plugin. See `CHANGES.md` and `docs/` for history and the 2026-07-15 audit.
+`~/.config/terrarium/patch.txt` and are shared by the standalone and plugin.
 
-`archive/monoliths/` holds the project's single-file lineage
+## Behind the glass
+
+- [Changes and project history](CHANGES.md)
+- [Pico display optimization evidence and hardware limits](docs/PICO_OPTIMIZATION_ACCEPTANCE.md)
+- [Biomes, clouds and visual continuity](docs/VISUAL_CONTINUITY.md)
+- [Plugin hardening and host limitations](docs/PLUGIN_HARDENING.md)
+- [Capture and media reproduction](docs/media/README.md)
+
+`archive/monoliths/` holds the project’s single-file lineage
 (`terrarium_0.1` → `terrarium_remix_0.70.05`), kept for reference; the
 modular `src/` tree is canonical.
 
 ## License & legal
 
-Terrarium is released under the **ISC License** (see `LICENSE`).
+Terrarium is released under the **ISC License** (see [LICENSE](LICENSE)).
 
 Third-party components:
 
