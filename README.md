@@ -4,14 +4,14 @@
 
 **A little world that lives, changes, and plays music.**
 
-Open-source ecosystem simulation · generative MIDI instrument · pixel garden<br>
-Desktop, Pico display, and CLAP / VST3 / LV2
+Open-source living ecosystem · detailed glyph art · generative MIDI instrument<br>
+Desktop standalone and CLAP / VST3 / LV2 · compact Pico display variant
 
-<img src="docs/media/terrarium-pico-motion.gif" alt="Terrarium's native Pico meadow, tropical and ocean worlds moving in parallel; plants, water and weather evolve." width="924">
+<img src="docs/media/terrarium-desktop-glyphs.png" alt="Full native desktop Terrarium tropical ecosystem composed of detailed colorful glyphs showing terrain, plants, water and animals." width="960">
 
-<sub>Five seconds of real simulation output, sampled at 12 fps. Native 200 × 200 pixel renderer, enlarged for viewing; not a hardware performance benchmark.</sub>
+<sub>The full desktop glyph renderer, captured directly from the living simulation at 1600 × 896 with its interface hidden.</sub>
 
-[Explore the worlds](#nine-small-worlds) · [Try it](#build-and-run) · [Make music](#your-world-is-an-instrument) · [Pico display](#a-living-pixel-garden)
+[Explore the world](#a-tiny-glyph-universe) · [Make music](#your-world-is-an-instrument) · [Try it](#build-and-run) · [Pico variant](#pico-a-living-pixel-garden)
 
 </div>
 
@@ -29,42 +29,21 @@ and modulation to your own synthesizers.
 > source improvements. There is no packaged public release yet. Build from
 > source; see [changes](CHANGES.md) and the test notes linked below.
 
-## Nine small worlds
+## A tiny glyph universe
 
-<img src="docs/media/terrarium-biomes.png" alt="Nine labelled real native Pico captures: meadow, wetland, alpine, alien, tropical, desert, city, ocean, sky." width="960">
+Terrarium's primary desktop experience is a richly detailed, evolving
+glyph world. Its native 8 × 8 glyphs distinguish plants, animals, water,
+terrain and weather. Simulation controls, menu pages, mixer and modulation
+matrix are available on demand. Hide the interface to watch the ecosystem;
+bring it back when you want to shape its behavior.
 
-From wooded meadows and wetlands to tropical islands, deserts, the city,
-open water, alien landscapes and a world seen from beneath the clouds.
-Weather, water, seasons and ecology develop over time; each biome has
-its own palette, inhabitants and visual character.
+There are nine biomes: meadow, wetland, alpine, alien, tropical, desert,
+city, ocean and sky. Each has its own palette, inhabitants and visual
+character. Weather, water, seasons and ecology continue developing over time.
 
-*All images are deterministic captures of the public v0.70.05 source,
-not illustrations, private palettes or photographs of a physical display.
+*All showcase media is captured directly from public v0.70.05 source,
+not illustrations, private palettes or physical-display photos.
 [Capture methods and exact source](docs/media/README.md).*
-
-## Two ways to see the world
-
-### Desktop — a tiny glyph universe
-
-<img src="docs/media/terrarium-desktop-glyphs.png" alt="Native SDL2 desktop Terrarium tropical ecosystem, composed of colorful 8-bit glyphs for terrain, plants, water and animals." width="100%">
-
-The desktop standalone has a detailed glyph renderer, simulation controls,
-menu pages, mixer and modulation matrix. Hide the interface to watch the
-ecosystem; bring it back when you want to shape its behavior.
-
-### A living pixel garden
-
-Pico uses one pixel per world cell, with the same simulation driving an
-intentionally compact, silent display. Build at a size that suits a square
-or circular panel. The default is 200 × 200; a 140-cell circular panel
-can be configured separately.
-
-A bounded comparison on one Raspberry Pi Zero 2 W with a real 140 × 140
-circular panel measured 30.306 completed presentation calls per second
-over 29m41s on the exact tested combined pacing/render-input candidate.
-That is **application cadence**, not panel scanout or a general frame-rate
-guarantee. Other hardware and modes require their own qualification.
-[Physical test details and limits](docs/PICO_OPTIMIZATION_ACCEPTANCE.md).
 
 ## Your world is an instrument
 
@@ -86,6 +65,29 @@ A few examples to try in the MODMAP page:
 Choose your own instrument and adjust the amount and smoothing to taste.
 The above is an **example mapping**, not a shipped patch. No audio or
 MIDI delivery is implied by the screenshot.
+
+## Pico: a living pixel garden
+
+Pico is a compact, silent **subvariant** of the full Terrarium desktop
+experience. It uses one pixel per world cell instead of detailed glyphs,
+preserving the living simulation while fitting very low-power displays.
+
+<img src="docs/media/terrarium-pico-motion.gif" alt="Terrarium's native Pico meadow, tropical and ocean worlds moving in parallel; plants, water and weather evolve." width="924">
+
+<sub>Five seconds of real native Pico simulation output, sampled at 12 fps.
+Native 200 × 200 pixel worlds enlarged for viewing; not a hardware performance benchmark.</sub>
+
+<img src="docs/media/terrarium-biomes.png" alt="Nine labelled native compact Pico captures: meadow, wetland, alpine, alien, tropical, desert, city, ocean, sky." width="960">
+
+Build at a size that suits a square or circular panel. The default is
+200 × 200; a 140-cell circular panel can be configured separately.
+
+A bounded comparison on one Raspberry Pi Zero 2 W with a real 140 × 140
+circular panel measured 30.306 completed presentation calls per second
+over 29m41s on the exact tested combined pacing/render-input candidate.
+That is **application cadence**, not panel scanout or a general frame-rate
+guarantee. Other hardware and modes require their own qualification.
+[Physical test details and limits](docs/PICO_OPTIMIZATION_ACCEPTANCE.md).
 
 ## Build and run
 
