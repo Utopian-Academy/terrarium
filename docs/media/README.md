@@ -46,5 +46,17 @@ the MODMAP example is cropped from the top 400 rows of a 1920 × 1080
 native menu render (not an independently designed UI). Native mappings:
 water to CC74 brightness, wind to pan, raininess to CC11 expression.
 
+The desktop motion hero is 36 actual native glyph frames (one world step
+per sample), presented at 9 samples/s for four seconds. The following
+command scales the 1600 × 896 captures to 960 × 538 and palette-quantizes
+the GIF for GitHub. It is not a hardware cadence benchmark.
+
+```sh
+showcase_work/capture_desktop tropical 992 300 36 | ffmpeg -v error \
+  -f rawvideo -pix_fmt rgb24 -s 1600x896 -r 9 -i - \
+  -filter_complex "[0:v]scale=960:538:flags=neighbor,split[a][b];[a]palettegen=max_colors=160:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3" \
+  -loop 0 -y docs/media/terrarium-desktop-motion.gif
+```
+
 These are deterministic visualization fixtures, not modified simulation code.
 No additional musical material, MIDI recording, or audio is included.

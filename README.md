@@ -7,9 +7,9 @@
 Open-source living ecosystem · detailed glyph art · generative MIDI instrument<br>
 Desktop standalone and CLAP / VST3 / LV2 · compact Pico display variant
 
-<img src="docs/media/terrarium-desktop-glyphs.png" alt="Full native desktop Terrarium tropical ecosystem composed of detailed colorful glyphs showing terrain, plants, water and animals." width="960">
+<img src="docs/media/terrarium-desktop-motion.gif" alt="Animated full native desktop Terrarium tropical ecosystem composed of detailed colorful glyphs showing terrain, plants, water and animals." width="960">
 
-<sub>The full desktop glyph renderer, captured directly from the living simulation at 1600 × 896 with its interface hidden.</sub>
+<sub>Four seconds of the full desktop glyph renderer in motion, captured at 1600 × 896 and scaled for web. [See full-resolution still](docs/media/terrarium-desktop-glyphs.png).</sub>
 
 [Explore the world](#a-tiny-glyph-universe) · [Make music](#your-world-is-an-instrument) · [Try it](#build-and-run) · [Pico variant](#pico-a-living-pixel-garden)
 
