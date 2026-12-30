@@ -132,15 +132,16 @@ jobs:
         if: ${{ !cancelled() && env.CLAP_PLUGIN != '' }}
         run: |
           gh release view -R free-audio/clap-validator --json tagName,assets --jq '.tagName, .assets[].name'
-          case ${{ matrix.id }} in linux) p='ubuntu|linux';; windows) p='windows';; macos) p='mac|darwin|apple';; esac
+          case ${{ matrix.id }} in linux) p='ubuntu|linux';; windows) p='windows';; macos) p='macos-universal';; esac
           name=$(gh release view -R free-audio/clap-validator --json assets --jq '.assets[].name' | grep -iE "$p" | head -1)
           gh release download -R free-audio/clap-validator -p "$name" -D validator
           cd validator
           case "$name" in *.zip) if command -v unzip >/dev/null; then unzip -q "$name"; else 7z x -y -bso0 "$name"; fi;; *) tar xzf "$name";; esac
-          find . -type f
+          for inner in *.tar.gz; do if [[ -e "$inner" ]]; then tar xzf "$inner"; fi; done
           tool=$(find . -type f \( -name 'clap-validator' -o -name 'clap-validator.exe' \) | head -1)
           chmod +x "$tool"
-          "$tool" validate "$CLAP_PLUGIN"
+          # It picks settings at random, and Preview 1 failed only some of the time.
+          for round in 1 2 3 4 5; do "$tool" validate "$CLAP_PLUGIN"; done
       - name: pluginval, strictness 10
         if: ${{ !cancelled() && env.VST3_PLUGIN != '' }}
         run: |
@@ -162,3 +163,19 @@ jobs:
         with:
           name: packages-${{ matrix.id }}
           path: out
+  candidate:
+    name: Release copy with checksums
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: all, pattern: 'packages-*', merge-multiple: true }
+      - name: Add the unchanged Windows apps from Preview 1
+        run: |
+          cd all
+          curl -sSfLO https://raw.githubusercontent.com/Utopian-Academy/terrarium/aa84e24840dd38b42947a8377ddc74b2f7ac0830/Terrarium-Windows.zip
+          echo "ad9545fa19610bc0b9b41984c6ea43b59caebf4583cd5d770b6b99b6b8fcdaaf  Terrarium-Windows.zip" | sha256sum -c -
+          sha256sum Terrarium-* | tee SHA256SUMS.txt
+          test "$(grep -c . SHA256SUMS.txt)" = 7
+      - uses: actions/upload-artifact@v4
+        with: { name: terrarium-release-copy, path: all }
