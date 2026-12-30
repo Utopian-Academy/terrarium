@@ -332,12 +332,8 @@ struct VisualMotion {
   double leafX=0.0, leafY=0.0;
   // Sky cloud texture has an inertial basis; changing wind translates its
   // phase along these two axes rather than rotating/dilating the scene.
-  // Travel is in screen cells along and across the birth-time heading.
   double cloudAlong=0.0,cloudAcross=0.0;
   float cloudBasisCos=1.f,cloudBasisSin=0.f,cloudBasisStrength=0.f;
-  // The faint wind streaks do point along the wind. They never swing round:
-  // they fade out in the old direction and return in the new one.
-  float streakHeading=0.f,streakCos=1.f,streakSin=0.f,streakFade=1.f;
   float heading=0.f, strength=0.f, length=.55f, rain=0.f;
   float headingCos=1.f,headingSin=0.f,waveTime=0.f,waveCos=1.f,waveSin=0.f,crossCos=1.f,crossSin=0.f;
   uint64_t revision=0;
@@ -404,7 +400,6 @@ inline const VisualMotion& visualMotionAt(const World& w,double time) {
     updateVisualBasis(m);
     m.cloudBasisCos=m.headingCos;m.cloudBasisSin=m.headingSin;
     m.cloudBasisStrength=m.strength;
-    m.streakHeading=m.heading;m.streakCos=m.headingCos;m.streakSin=m.headingSin;
     ++m.revision;return m;
   }
   // Pauses, dropped frames, SDL clock rollover and simulation wrap: preserve
@@ -421,21 +416,13 @@ inline const VisualMotion& visualMotionAt(const World& w,double time) {
   m.rain+=(targetRain-m.rain)*blend;
   m.seconds+=dt;
   updateVisualBasis(m);
-  // Distance on screen, in cells, before each deck's own parallax.
-  const double cloudStep=dt*2.4*(.85+.35*m.strength)*m.length;
-  m.cloudDistance+=cloudStep/(1.+.45*m.strength);
+  const double cloudStep=dt*2.4*(.85+.35*m.strength)*m.length/(1.+.45*m.strength);
+  m.cloudDistance+=cloudStep;
   // Integrate the wind vector in the birth-time cloud axes. Fixed basis and
   // fixed stretch ensure positions separated on screen never orbit one another.
-  // Both axes count the same screen cells, so clouds go where the wind blows
-  // and a storm still hurries them.
   m.cloudAlong+=cloudStep*(m.headingCos*m.cloudBasisCos+m.headingSin*m.cloudBasisSin);
   m.cloudAcross+=cloudStep*(-m.headingCos*m.cloudBasisSin+m.headingSin*m.cloudBasisCos);
   m.streakDistance+=dt*5.5*(.6+.5*m.strength);
-  const bool streaksOff=std::fabs(std::remainder(double(m.heading-m.streakHeading),tau))>.05;
-  m.streakFade=std::clamp(m.streakFade+(streaksOff?-fdt:fdt)*.8f,0.f,1.f);
-  if(streaksOff&&m.streakFade==0.f){
-    m.streakHeading=m.heading;m.streakCos=m.headingCos;m.streakSin=m.headingSin;
-  }
   float drift=.9f+.45f*m.strength;
   m.leafX+=dt*m.headingCos*m.length*drift;
   m.leafY+=dt*(m.headingSin*m.length+.55)*drift;

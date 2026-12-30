@@ -3,11 +3,10 @@
 ## Unreleased — clouds that keep their course, and the Studio page
 
 In the sky world the whole cloud picture turned whenever the wind changed
-heading, fastest at the edges. Clouds now drift with the wind and keep their
-shape, storms still hurry them, and the faint wind streaks fade over to a new
-heading. Diver found the turning and made the first fix. The simulation, its
-music and the other eight worlds are unchanged to the last pixel. A Raspberry
-Pi run is still to come. CTest `terrarium-sky-drift` holds this.
+heading, fastest at the edges. The clouds now keep their shape and only drift.
+Diver found the turning and made the fix. The simulation and its music are
+unchanged. A Raspberry Pi run is still to come. CTest `terrarium-sky-drift`
+holds this.
 
 The Living World Studio, one offline page with 44 instruments, eight drum kits,
 a cell-by-cell explorer and WAV export, is in [`studio/`](studio/README.md).
