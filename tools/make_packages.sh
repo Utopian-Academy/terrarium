@@ -46,6 +46,13 @@ TEXT
     # Linker by-products are not part of the plugin.
     find "$plugins" -type f \( -name '*.lib' -o -name '*.exp' -o -name '*.pdb' -o -name '*.ilk' \) -delete
     zip_folder "$plugins" "$out/Terrarium-Plugins-Windows"
+    app="$work/windows-app/Windows"
+    mkdir -p "$app"
+    cp "$root"/packaging/windows-app/* "$root/LICENSE" "$app/"
+    cp "$build/Release/terrarium.exe" "$app/Terrarium.exe"
+    cp "$build/Release/terrarium-pico.exe" "$app/Terrarium-Pico.exe"
+    cp "${SDL2_DLL:?set SDL2_DLL to the 64-bit SDL2.dll}" "$app/"
+    zip_folder "$work/windows-app" "$out/Terrarium-Windows"
     ;;
   macos)
     cp "$root"/packaging/macos-plugins/* "$plugins/"

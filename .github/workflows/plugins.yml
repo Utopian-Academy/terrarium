@@ -55,6 +55,7 @@ jobs:
               7z x -y -bso0 -o"$RUNNER_TEMP" "$RUNNER_TEMP"/SDL2-devel-*-VC.zip
               echo "SDL2_DIR=$(cygpath -m "$RUNNER_TEMP"/SDL2-2.32.4/cmake)" >> "$GITHUB_ENV"
               cygpath -w "$RUNNER_TEMP"/SDL2-2.32.4/lib/x64 >> "$GITHUB_PATH"
+              echo "SDL2_DLL=$RUNNER_TEMP/SDL2-2.32.4/lib/x64/SDL2.dll" >> "$GITHUB_ENV"
               ;;
           esac
       - name: Plugin framework with our fixes
@@ -107,6 +108,12 @@ jobs:
             windows)
               7z x -y -bso0 ../out/Terrarium-Plugins-Windows.zip
               cmd //c "Install.cmd < nul"
+              7z x -y -bso0 -oapp ../out/Terrarium-Windows.zip
+              for f in app/Windows/Terrarium{,-Pico}.exe; do
+                objdump -p "$f" | grep -E 'DLL Name|^Subsystem'
+                objdump -p "$f" | grep -q 'Windows GUI'
+                if objdump -p "$f" | grep -iE 'DLL Name: (msvcp|vcruntime)'; then echo "needs a Microsoft runtime download"; exit 1; fi
+              done
               common="$(cygpath -u "$LOCALAPPDATA")/Programs/Common"
               find "$common/CLAP" "$common/VST3" "$(cygpath -u "$APPDATA")/LV2" -type f
               echo "CLAP_FILE=$(cygpath -m "$common/CLAP/terrarium-vat.clap")" >> "$GITHUB_ENV"
@@ -168,14 +175,61 @@ jobs:
           if [[ ${{ matrix.id }} == macos ]]; then
             "${run[@]}" --strictness-level 10 --validate-in-process --validate "$HOME/Library/Audio/Plug-Ins/Components/terrarium-vat.component"
           fi
+      - name: The Windows apps open and draw
+        if: ${{ !cancelled() && matrix.id == 'windows' }}
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          $bad = $false
+          foreach ($a in @(@('Terrarium.exe','--windowed --biome sky'), @('Terrarium-Pico.exe','--biome sky --scale 3'))) {
+            $p = Start-Process -PassThru -WorkingDirectory try/app/Windows "try/app/Windows/$($a[0])" -ArgumentList $a[1]
+            Start-Sleep 6
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
+            $seen = @{}
+            for ($x = $b.Width/2 - 150; $x -lt $b.Width/2 + 150; $x += 5) { for ($y = $b.Height/2 - 150; $y -lt $b.Height/2 + 150; $y += 5) { $seen[$i.GetPixel($x, $y).ToArgb()] = 1 } }
+            if ($p.HasExited) { "$($a[0]) stopped with $($p.ExitCode)"; $bad = $true }
+            else { "$($a[0]) is open as '$($p.MainWindowTitle)' with $($seen.Count) colours in the middle of the screen"; Stop-Process $p; if ($seen.Count -lt 12) { $bad = $true } }
+            $s = New-Object System.Drawing.Bitmap $i, 640, ([int](640 * $b.Height / $b.Width)); $m = New-Object IO.MemoryStream
+            $s.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            "::group::Picture of $($a[0]) as base64 JPEG"; [Convert]::ToBase64String($m.ToArray(), 'InsertLineBreaks'); "::endgroup::"
+            Start-Sleep 1
+          }
+          if ($bad) { exit 1 }
+      - name: The Mac apps open and stay open
+        if: ${{ !cancelled() && matrix.id == 'macos' }}
+        run: |
+          for app in Terrarium Terrarium-Pico; do
+            open -n "$HOME/Applications/$app.app" --args --biome sky
+            sleep 6; pgrep -lx "$app"; pkill -x "$app"
+          done
       - uses: actions/upload-artifact@v4
         if: matrix.os != 'macos-15'
         with:
           name: packages-${{ matrix.id }}
           path: out
+  studio:
+    name: Studio page
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Audio libraries
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libpipewire-0.3-0 libjack-jackd2-0
+      - name: Every instrument, kit, control, world and WAV export
+        run: |
+          cd studio/test
+          npm ci --no-fund --no-audit
+          npm test
+          cd ../.. && mkdir out && cp studio/index.html out/Terrarium-Living-World-Studio.html
+      - uses: actions/upload-artifact@v4
+        with: { name: packages-studio, path: out }
   candidate:
     name: Release copy with checksums
-    needs: build
+    needs: [build, studio]
     # Every archive must be there; the last step counts them. GitHub sometimes
     # has no Apple silicon machine free, and that shows as its own failure.
     if: ${{ !cancelled() }}
@@ -183,12 +237,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { path: all, pattern: 'packages-*', merge-multiple: true }
-      - name: Add the unchanged Windows apps from Preview 1
+      - name: Seven downloads and the Studio page
         run: |
           cd all
-          curl -sSfLO https://raw.githubusercontent.com/Utopian-Academy/terrarium/aa84e24840dd38b42947a8377ddc74b2f7ac0830/Terrarium-Windows.zip
-          echo "ad9545fa19610bc0b9b41984c6ea43b59caebf4583cd5d770b6b99b6b8fcdaaf  Terrarium-Windows.zip" | sha256sum -c -
           sha256sum Terrarium-* | tee SHA256SUMS.txt
-          test "$(grep -c . SHA256SUMS.txt)" = 7
+          test "$(grep -c . SHA256SUMS.txt)" = 8
       - uses: actions/upload-artifact@v4
         with: { name: terrarium-release-copy, path: all }

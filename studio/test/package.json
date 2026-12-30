@@ -1,0 +1,9 @@
+{
+  "name": "terrarium-studio-check",
+  "private": true,
+  "description": "Runs the finished Studio page with a real Web Audio renderer.",
+  "type": "module",
+  "scripts": { "test": "node check.mjs" },
+  "engines": { "node": ">=22" },
+  "dependencies": { "jsdom": "31.3.0", "node-web-audio-api": "2.3.0" }
+}

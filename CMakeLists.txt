@@ -88,6 +88,13 @@ target_compile_options(terrarium-pico PRIVATE
   $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wpedantic>
 )
 
+# Double-clicking either app on Windows should open its world, not a console.
+if(MSVC)
+  foreach(app terrarium terrarium-pico)
+    target_link_options(${app} PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+  endforeach()
+endif()
+
 # Headless contact sheet: renders the pixelview palette to a BMP with no
 # window and no panel. Colour work cannot be judged by reading arithmetic.
 add_executable(terrarium-contact

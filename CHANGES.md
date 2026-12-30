@@ -1,5 +1,18 @@
 # Terrarium changes
 
+## Unreleased — clouds that keep their course, and the Studio page
+
+In the sky world the whole cloud picture turned whenever the wind changed
+heading, fastest at the edges. Clouds now drift with the wind and keep their
+shape, storms still hurry them, and the faint wind streaks fade over to a new
+heading. Diver found the turning and made the first fix. The simulation, its
+music and the other eight worlds are unchanged to the last pixel. A Raspberry
+Pi run is still to come. CTest `terrarium-sky-drift` holds this.
+
+The Living World Studio, one offline page with 44 instruments, eight drum kits,
+a cell-by-cell explorer and WAV export, is in [`studio/`](studio/README.md).
+A muted part no longer whispers its first note into an exported WAV.
+
 ## Unreleased — saved plugin settings come back right
 
 A DAW may read a saved project in pieces. Installer Preview 1's CLAP and VST3
@@ -11,6 +24,7 @@ See [host state](docs/HOST_STATE_ACCEPTANCE.md).
 The Mac installer now waits for macOS to notice the Audio Unit before Apple's
 check; before, it stopped with "validation failed" after installing everything.
 The Linux downloads run on Ubuntu 22.04 and Debian 12 as well as newer systems.
+The Windows apps are built with the rest and need no other download.
 The app builds on macOS with Homebrew's SDL2. The package installers live in
 `packaging/`, and every push builds and tests them on all three systems.
 

@@ -9,6 +9,7 @@ Nothing is published from here: a person uploads the archives by hand.
 | --- | --- |
 | `linux/` | Terrarium-Plugins-Linux.zip |
 | `windows/` | Terrarium-Plugins-Windows.zip |
+| `windows-app/` | Terrarium-Windows.zip |
 | `macos-plugins/` | Terrarium-Plugins-Mac-AU.zip, compiled on the user's Mac |
 | `macos-app/` | Terrarium-Mac.zip, compiled on the user's Mac |
 | `notices/` | the licences of everything inside the plugins |
