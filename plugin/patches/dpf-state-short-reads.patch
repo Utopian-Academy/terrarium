@@ -7,13 +7,28 @@ ended in the middle of a string that test looked at a byte that was never
 read, so half a value could be taken for a whole one, or a key and its value
 swapped. Settings were then lost or wrong while the host was told all was well.
 
+stateLoad() also called a state that was cut short a success. It now reports a
+failure, as VST3 already did, unless every parameter had arrived.
+
 Applies to DISTRHO/DPF b2db699be0a10fb06690313ac5e097bfb4fe5d66 (ISC).
 
 diff --git a/distrho/src/DistrhoPluginCLAP.cpp b/distrho/src/DistrhoPluginCLAP.cpp
-index 61bbaa65..b0226693 100644
+index 61bbaa65..1a3e3482 100644
 --- a/distrho/src/DistrhoPluginCLAP.cpp
 +++ b/distrho/src/DistrhoPluginCLAP.cpp
-@@ -1683,6 +1683,11 @@ public:
+@@ -1647,8 +1647,10 @@ public:
+             const int32_t read = stream->read(stream, buffer, sizeof(buffer)-1);
+             DISTRHO_SAFE_ASSERT_INT_RETURN(read >= 0, read, false);
+ 
++            // the stream ended before our terminator: only report success for a plugin without any state,
++            // or if all parameters were received. anything else is a truncated state
+             if (read == 0)
+-                return !empty;
++                return !empty && (queryingType == 'x' || (queryingType == 'i' && key.isEmpty()));
+ 
+             empty = false;
+             for (int32_t i = 0; i < read; ++i)
+@@ -1683,6 +1685,11 @@ public:
                  // restore read character
                  buffer[read] = orig;
  

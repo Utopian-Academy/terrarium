@@ -431,8 +431,7 @@ int restoreEveryWay(const Make& make, const char* name, const std::vector<char>&
   std::string first;
   for (const Pieces& pieces : allPieces(bytes.size())) {
     ++tried;
-    std::vector<Instance*> own{make()};
-    Instance& fresh = *own[0];
+    Instance& fresh = *make();
     std::string wrong;
     if (!fresh.load(bytes, pieces)) wrong = "load refused";
     if (wrong.empty()) wrong = differences(fresh.get(), want);
@@ -452,6 +451,21 @@ int restoreEveryWay(const Make& make, const char* name, const std::vector<char>&
               tried - failed, tried, bytes.size());
   if (failed) std::printf("      %s\n", first.c_str());
   return failed;
+}
+
+// A damaged project may be refused, but never opened with settings missing
+// while the host is told everything is fine.
+int refuseCutShort(const Make& make, const std::vector<char>& bytes, const Values& want) {
+  int silent = 0;
+  for (size_t n = 0; n < bytes.size(); ++n) {
+    Instance* fresh = make();
+    const std::vector<char> part(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(n));
+    if (fresh->load(part, Pieces{"one read", {}}) && !differences(fresh->get(), want).empty()) ++silent;
+    delete fresh;
+  }
+  std::printf("%s  %-22s %3d of %3zu lengths wrongly reported as good\n", silent ? "FAIL" : "PASS",
+              "cut short", silent, bytes.size());
+  return silent;
 }
 
 }  // namespace
@@ -508,10 +522,11 @@ int main(int argc, char** argv) {
         break;
       }
       failed += restoreEveryWay(make, fixture.name, bytes, fixture.values);
+      if (&fixture == kFixtures) failed += refuseCutShort(make, bytes, fixture.values);
     }
   }
   close();
-  if (failed) die(format + ": " + std::to_string(failed) + " restores came back wrong");
+  if (failed) die(format + ": " + std::to_string(failed) + " problems");
   std::printf("PASS %s project state\n", format.c_str());
   return 0;
 }
