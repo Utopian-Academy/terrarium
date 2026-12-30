@@ -198,10 +198,14 @@ protected:
   void run(const float**, float** outputs, uint32_t frames) override {
     TerrariumCoreScope coreScope(coreState_);
     TerrariumAudioScope audioScope(audioState_);
+#if DISTRHO_PLUGIN_NUM_OUTPUTS == 0
+    (void)outputs;
+#else
     // This plugin makes no sound of its own — outputs stay silent.
     std::memset(outputs[0], 0, sizeof(float) * frames);
     std::memset(outputs[1], 0, sizeof(float) * frames);
 
+#endif
     midiDelivery_.beginBlock(frames,[this](auto frame,auto status,auto d1,auto d2){
       return writeHostMidi(frame,status,d1,d2);
     });

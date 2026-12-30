@@ -1,0 +1,1 @@
+Extract the folder, then open Install Terrarium.command. Requires Apple Command Line Tools. If prompted to install them, finish that installation and reopen the installer. Apps appear in your home Applications folder. This local build is unsigned by Apple. It is checked on Apple silicon and Intel Macs with macOS 15.

@@ -1,0 +1,17 @@
+# Release packages
+
+`tools/make_packages.sh linux|windows|macos BUILD OUT` puts the downloads
+together from a finished build. The Plugins workflow runs it, installs the
+result with the same installer people use, and tests what was installed.
+Nothing is published from here: a person uploads the archives by hand.
+
+| Folder | Goes into |
+| --- | --- |
+| `linux/` | Terrarium-Plugins-Linux.zip |
+| `windows/` | Terrarium-Plugins-Windows.zip |
+| `macos-plugins/` | Terrarium-Plugins-Mac-AU.zip, compiled on the user's Mac |
+| `macos-app/` | Terrarium-Mac.zip, compiled on the user's Mac |
+| `notices/` | the licences of everything inside the plugins |
+
+macOS packages compile on the user's own computer because the project has no
+Apple developer certificate; an app built elsewhere would be blocked.

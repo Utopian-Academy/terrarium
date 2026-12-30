@@ -1,10 +1,11 @@
-# Build Terrarium on real Linux, Windows and macOS machines, then check the
-# finished plugins: save/restore of every setting, and the public validators.
+# Build Terrarium on real Linux, Windows and macOS machines, put the download
+# archives together, install them the way people do, and check what was
+# installed: every saved setting, and the public plugin validators.
 # Nothing here publishes, tags or releases anything.
 name: Plugins
 on:
   push:
-    branches: [main, 'claude/**']
+    branches: [main, 'claude/plugin**']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -12,6 +13,12 @@ permissions:
 concurrency:
   group: plugins-${{ github.ref }}
   cancel-in-progress: true
+env:
+  GH_TOKEN: ${{ github.token }}
+  SDL_TAG: release-2.32.4
+defaults:
+  run:
+    shell: bash
 jobs:
   build:
     strategy:
@@ -20,41 +27,43 @@ jobs:
         include:
           - { name: Linux x86-64, os: ubuntu-22.04, id: linux }
           - { name: Windows x64, os: windows-2022, id: windows }
-          - { name: macOS universal, os: macos-15, id: macos }
+          - { name: macOS Apple silicon, os: macos-15, id: macos }
+          - { name: macOS Intel, os: macos-15-intel, id: macos }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    env:
-      GH_TOKEN: ${{ github.token }}
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Linux libraries
-        if: matrix.id == 'linux'
+      - name: Libraries
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ninja-build libsdl2-dev libgl-dev libx11-dev libxext-dev \
-            libxrandr-dev libxcursor-dev xvfb lilv-utils lv2-dev
-      - name: macOS libraries
-        if: matrix.id == 'macos'
-        run: brew install --quiet ninja sdl2
-      - name: Windows SDL2
-        if: matrix.id == 'windows'
-        run: |
-          gh release download release-2.32.4 -R libsdl-org/SDL -p 'SDL2-devel-*-VC.zip' -D "$RUNNER_TEMP"
-          7z x -y -bso0 -o"$RUNNER_TEMP" "$RUNNER_TEMP"/SDL2-devel-*-VC.zip
-          echo "SDL2_DIR=$(cygpath -m "$RUNNER_TEMP"/SDL2-2.32.4/cmake)" >> "$GITHUB_ENV"
-          cygpath -w "$RUNNER_TEMP"/SDL2-2.32.4/lib/x64 >> "$GITHUB_PATH"
+          case ${{ matrix.id }} in
+            linux)
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq ninja-build libsdl2-dev libgl-dev libx11-dev libxext-dev \
+                libxrandr-dev libxcursor-dev xvfb lilv-utils lv2-dev
+              ;;
+            macos)
+              brew install --quiet ninja sdl2 pkg-config
+              gh release download "$SDL_TAG" -R libsdl-org/SDL -p 'SDL2-2.32.4.dmg' -D "$RUNNER_TEMP"
+              echo "126d6f93a18e97b7b2714b8ab73fa455c12675e7874d72799cdce774686990e8  $RUNNER_TEMP/SDL2-2.32.4.dmg" | shasum -a 256 -c -
+              echo "SDL2_DMG=$RUNNER_TEMP/SDL2-2.32.4.dmg" >> "$GITHUB_ENV"
+              ;;
+            windows)
+              gh release download "$SDL_TAG" -R libsdl-org/SDL -p 'SDL2-devel-*-VC.zip' -D "$RUNNER_TEMP"
+              7z x -y -bso0 -o"$RUNNER_TEMP" "$RUNNER_TEMP"/SDL2-devel-*-VC.zip
+              echo "SDL2_DIR=$(cygpath -m "$RUNNER_TEMP"/SDL2-2.32.4/cmake)" >> "$GITHUB_ENV"
+              cygpath -w "$RUNNER_TEMP"/SDL2-2.32.4/lib/x64 >> "$GITHUB_PATH"
+              ;;
+          esac
       - name: Plugin framework with our fixes
         run: tools/prepare_dpf.sh
       - name: Configure
         run: |
           args=(-S . -B build -DCMAKE_BUILD_TYPE=Release)
           case ${{ matrix.id }} in
-            windows) args+=(-G "Visual Studio 17 2022" -A x64);;
-            macos) args+=(-G Ninja -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0);;
+            # Static C++ runtime: nobody should need a separate Microsoft download.
+            windows) args+=(-G "Visual Studio 17 2022" -A x64
+              -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded);;
             *) args+=(-G Ninja);;
           esac
           cmake "${args[@]}"
@@ -62,21 +71,75 @@ jobs:
         run: cmake --build build --config Release --parallel 4
       - name: Tests, including saved settings
         run: ctest --test-dir build -C Release --output-on-failure --parallel 2
-      - name: Find the finished plugins
+      - name: Linux host and app smokes
+        if: matrix.id == 'linux'
         run: |
-          find build/bin -maxdepth 3 | sort
-          clap=$(find build/bin -name 'terrarium-vat.clap' | head -1)
-          vst3=$(find build/bin -name 'terrarium-vat.vst3' | sort | head -1)
-          echo "CLAP_PLUGIN=$PWD/$clap" >> "$GITHUB_ENV"
-          echo "VST3_PLUGIN=$PWD/$vst3" >> "$GITHUB_ENV"
+          tools/run_plugin_smokes.sh build
+          tools/run_sdl_smokes.sh build
+      - name: Put the downloads together
+        run: tools/make_packages.sh ${{ matrix.id }} build out
+      - name: Install them the way people do
+        run: |
+          mkdir try && cd try
+          case ${{ matrix.id }} in
+            linux)
+              unzip -q ../out/Terrarium-Plugins-Linux.zip
+              sh install.sh
+              echo "CLAP_FILE=$HOME/.clap/terrarium-vat.clap" >> "$GITHUB_ENV"
+              echo "CLAP_PLUGIN=$HOME/.clap/terrarium-vat.clap" >> "$GITHUB_ENV"
+              echo "VST3_PLUGIN=$HOME/.vst3/terrarium-vat.vst3" >> "$GITHUB_ENV"
+              echo "VST3_FILE=$HOME/.vst3/terrarium-vat.vst3/Contents/x86_64-linux/terrarium-vat.so" >> "$GITHUB_ENV"
+              LV2_PATH="$HOME/.lv2" lv2ls | grep -x 'https://github.com/utopian-academy/terrarium'
+              tar xzf ../out/Terrarium-Linux-x86_64.tar.gz
+              newest=$(objdump -T Terrarium/terrarium* "$HOME/.clap/terrarium-vat.clap" | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1)
+              echo "needs $newest"; [[ "$(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -1)" == GLIBC_2.35 ]]
+              ;;
+            windows)
+              7z x -y -bso0 ../out/Terrarium-Plugins-Windows.zip
+              cmd //c "Install.cmd < nul"
+              common="$(cygpath -u "$LOCALAPPDATA")/Programs/Common"
+              find "$common/CLAP" "$common/VST3" "$(cygpath -u "$APPDATA")/LV2" -type f
+              echo "CLAP_FILE=$(cygpath -m "$common/CLAP/terrarium-vat.clap")" >> "$GITHUB_ENV"
+              echo "CLAP_PLUGIN=$(cygpath -m "$common/CLAP/terrarium-vat.clap")" >> "$GITHUB_ENV"
+              echo "VST3_PLUGIN=$(cygpath -m "$common/VST3/terrarium-vat.vst3")" >> "$GITHUB_ENV"
+              echo "VST3_FILE=$(cygpath -m "$common/VST3/terrarium-vat.vst3/Contents/x86_64-win/terrarium-vat.vst3")" >> "$GITHUB_ENV"
+              for f in "$common/CLAP/terrarium-vat.clap" "$common/VST3/terrarium-vat.vst3/Contents/x86_64-win/terrarium-vat.vst3"; do
+                objdump -p "$f" | grep 'DLL Name'
+                if objdump -p "$f" | grep -iE 'DLL Name: (msvcp|vcruntime)'; then echo "needs a Microsoft runtime download"; exit 1; fi
+              done
+              ;;
+            macos)
+              P="$HOME/Library/Audio/Plug-Ins"
+              ditto -xk ../out/Terrarium-Plugins-Mac-AU.zip plugins
+              ditto -xk ../out/Terrarium-Mac.zip app
+              echo "CLAP_PLUGIN=$P/CLAP/terrarium-vat.clap" >> "$GITHUB_ENV"
+              echo "CLAP_FILE=$P/CLAP/terrarium-vat.clap/Contents/MacOS/terrarium-vat" >> "$GITHUB_ENV"
+              echo "VST3_PLUGIN=$P/VST3/terrarium-vat.vst3" >> "$GITHUB_ENV"
+              echo "VST3_FILE=$P/VST3/terrarium-vat.vst3/Contents/MacOS/terrarium-vat" >> "$GITHUB_ENV"
+              "app/Mac/Install Terrarium.command"
+              "plugins/Install Plugins.command"
+              ;;
+          esac
+      - name: Saved settings of what was installed
+        if: ${{ !cancelled() && env.CLAP_FILE != '' }}
+        run: |
+          check=$(find build -type f \( -name terrarium-state-roundtrip-check -o -name terrarium-state-roundtrip-check.exe \) | head -1)
+          "$check" clap "$CLAP_FILE"
+          "$check" vst3 "$VST3_FILE"
+          "$check" clap "$CLAP_FILE" --read-state tools/fixtures/preview1-clap.state
+          "$check" vst3 "$VST3_FILE" --read-state tools/fixtures/preview1-vst3.state
       - name: clap-validator
+        if: ${{ !cancelled() && env.CLAP_PLUGIN != '' }}
         run: |
-          case ${{ matrix.id }} in linux) p='*linux*';; windows) p='*windows*';; macos) p='*mac*';; esac
-          gh release download -R free-audio/clap-validator -p "$p" -D validator
-          cd validator && ls && for f in *; do case $f in *.zip) if command -v unzip >/dev/null; then unzip -q "$f"; else 7z x -y -bso0 "$f"; fi;; *.gz) tar xzf "$f";; esac; done
-          tool=$(find . -type f \( -name clap-validator -o -name clap-validator.exe \) | head -1)
+          gh release view -R free-audio/clap-validator --json tagName,assets --jq '.tagName, .assets[].name'
+          case ${{ matrix.id }} in linux) p='ubuntu|linux';; windows) p='windows';; macos) p='mac|darwin|apple';; esac
+          name=$(gh release view -R free-audio/clap-validator --json assets --jq '.assets[].name' | grep -iE "$p" | head -1)
+          gh release download -R free-audio/clap-validator -p "$name" -D validator
+          cd validator
+          case "$name" in *.zip) if command -v unzip >/dev/null; then unzip -q "$name"; else 7z x -y -bso0 "$name"; fi;; *) tar xzf "$name";; esac
+          find . -type f
+          tool=$(find . -type f \( -name 'clap-validator' -o -name 'clap-validator.exe' \) | head -1)
           chmod +x "$tool"
-          "$tool" --version
           "$tool" validate "$CLAP_PLUGIN"
       - name: pluginval, strictness 10
         if: ${{ !cancelled() && env.VST3_PLUGIN != '' }}
@@ -85,20 +148,17 @@ jobs:
           gh release download -R Tracktion/pluginval -p "$p" -D pluginval
           cd pluginval
           if command -v unzip >/dev/null; then unzip -q "$p"; else 7z x -y -bso0 "$p"; fi
-          ls
           case ${{ matrix.id }} in
             linux) run=(xvfb-run -a ./pluginval);;
             windows) run=(./pluginval.exe);;
             macos) run=(./pluginval.app/Contents/MacOS/pluginval);;
           esac
-          "${run[@]}" --strictness-level 10 --verbose --validate-in-process --validate "$VST3_PLUGIN"
+          "${run[@]}" --strictness-level 10 --validate-in-process --validate "$VST3_PLUGIN"
+          if [[ ${{ matrix.id }} == macos ]]; then
+            "${run[@]}" --strictness-level 10 --validate-in-process --validate "$HOME/Library/Audio/Plug-Ins/Components/terrarium-vat.component"
+          fi
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: matrix.os != 'macos-15-intel'
         with:
-          name: terrarium-${{ matrix.id }}
-          path: |
-            build/bin
-            build/terrarium
-            build/terrarium-pico
-            build/Release/*.exe
-          if-no-files-found: warn
+          name: packages-${{ matrix.id }}
+          path: out

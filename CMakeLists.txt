@@ -24,7 +24,9 @@ if(WIN32)
   set(SDL2_CFLAGS_OTHER "")
 else()
   find_package(PkgConfig REQUIRED)
-  pkg_check_modules(SDL2 REQUIRED sdl2)
+  # The imported target carries the library folder too, which Homebrew needs.
+  pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+  set(SDL2_LIBRARIES PkgConfig::SDL2)
 endif()
 
 add_executable(terrarium
