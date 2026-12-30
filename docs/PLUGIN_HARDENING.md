@@ -39,10 +39,8 @@ Remaining important architecture barriers:
    separate-controller ABI and single-instrument legacy preview (blank when
    ownership is ambiguous). The split LV2 editor is unconnected. A real
    DAW GUI, physical realtime deadlines and allocation bounds remain untested.
-2. The pinned DPF wrapper has a known legal-short-read state parser defect.
-   Ordinary host state restores and 7-byte writes passed; short reads still
-   fail the saved speed restoration in CLAP/VST3. Do not claim universal
-   project state acceptance or substitute an unreviewed framework.
+2. Resolved: the pinned DPF wrapper lost settings when a host returned saved
+   state in pieces. See [host state](HOST_STATE_ACCEPTANCE.md).
 3. Transport-stop/reset output, actual DAW unload/reload and graphics context
    lifecycle, desktop GPU renderers and long-loop physical Pico testing remain
    necessary. Experimental watershed, microclimate, direct LV2 editor and

@@ -25,9 +25,10 @@ generative melody, expression and MIDI CC.
 Watch the ecosystem alone, let it play through a SoundFont, or route its notes
 and modulation to your own synthesizers.
 
-> **Project status:** current public source v0.70.05, including unreleased
-> source improvements. There is no packaged public release yet. Build from
-> source; see [changes](CHANGES.md) and the test notes linked below.
+> **Project status:** v0.70.05, an installer preview. Downloads for Linux,
+> Windows and macOS are on the
+> [releases page](https://github.com/Utopian-Academy/terrarium/releases).
+> See [changes](CHANGES.md) and the test notes linked below.
 
 ## A tiny glyph universe
 
@@ -97,20 +98,31 @@ guarantee. Other hardware and modes require their own qualification.
 | `terrarium-pico` | Silent one-pixel-per-cell build for low-power displays; default 200 × 200, configurable world size |
 | `terrarium-vat` | CLAP / VST3 / LV2 plugin: independent simulation MIDI generators for a DAW |
 
-**Linux desktop or Pico** (Debian/Ubuntu example):
+**Quick install on Debian or Ubuntu**
+
+Extract the source archive or clone this repository.
+Open a terminal in the extracted folder and run:
 
 ```sh
-git clone https://github.com/Utopian-Academy/terrarium.git
-cd terrarium
-sudo apt install cmake g++ pkg-config libsdl2-dev
+sh install.sh
+```
+
+The installer uses sudo only for missing build dependencies through APT.
+It builds both apps and replaces any previous copies with the same names in
+`~/.local/bin`. Run it again after updating the source. On a low-memory Pi,
+use `JOBS=1 sh install.sh`. For synth support or DAW plugins see below.
+
+```sh
+~/.local/bin/terrarium --windowed --biome tropical
+~/.local/bin/terrarium-pico --biome ocean --scale 3
+```
+
+**Manual build for custom options**
+
+```sh
+sudo apt install cmake g++ make pkg-config libsdl2-dev
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DTERRARIUM_BUILD_PLUGIN=OFF
 cmake --build build --target terrarium terrarium-pico -j2
-
-# Observe the desktop world with no audio output.
-./build/terrarium --windowed --biome tropical
-
-# Preview a pixel world in a window; no special display hardware required.
-./build/terrarium-pico --biome ocean --scale 3
 
 # Match a round 140-pixel panel (preview first; calibration is available).
 ./build/terrarium-pico --biome meadow --panel 140 --circle --scale 3
@@ -137,13 +149,11 @@ choose your own and check its license.
 
 ### Plugin in a DAW
 
-For the reproducible plugin build, the verified DPF/Pugl checkout is:
+Build the plugins with the tested framework, DPF, and our fixes to it:
 
 ```sh
-git clone --no-checkout https://github.com/DISTRHO/DPF.git plugin/dpf
-git -C plugin/dpf checkout --detach b2db699be0a10fb06690313ac5e097bfb4fe5d66
-git -C plugin/dpf submodule update --init --recursive
-# Pugl: 0d2d0342b9921f1bbd988d53ed5e65bc1cb95213
+# Fetches DPF at the tested commit and applies the fixes in plugin/patches.
+tools/prepare_dpf.sh
 cmake -S . -B build-plugin -DCMAKE_BUILD_TYPE=Release -DTERRARIUM_BUILD_PLUGIN=ON
 cmake --build build-plugin -j2
 # plugin artifacts: build-plugin/bin/terrarium-vat.{clap,vst3,lv2}
@@ -155,11 +165,11 @@ state. CLAP uses DPF's exact DSP-instance pointer for independently routed
 editor frames. VST3 retains its existing controller ABI and legacy
 single-instrument editor; LV2's separate editor is unconnected.
 
-**Known limits:** The engine is not hard-realtime-safe. The pinned
-framework's legal short-read state-stream issue is tracked in
-[host state acceptance](docs/HOST_STATE_ACCEPTANCE.md); no patched framework
-is silently substituted here. Plugin and physical host acceptance remain
-separate from source builds.
+**Known limits:** The engine is not hard-realtime-safe. A project keeps the
+eleven plugin settings; the modulation matrix, voices and mixer come from the
+shared patch file on that computer. Every push builds, installs and validates
+the plugins on Linux, Windows and macOS ([how](docs/HOST_STATE_ACCEPTANCE.md)),
+which is not the same as a session in every DAW.
 
 ## Controls
 

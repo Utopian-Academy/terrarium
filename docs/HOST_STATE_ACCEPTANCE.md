@@ -17,16 +17,29 @@ ABI, simulation rate, transport policy, or normal MIDI timeline.
   Default separate UI module built, but its frame transport remains unconnected.
   The optional monolithic editor is not part of this integration.
 
-Known pinned DPF (`b2db699b`) state-reader defect: legal 7-byte short reads
-of the same valid state bytes lose the first parameter despite returning
-success. Both CLAP and VST3 reproduce this. Both wrapper `stateLoad`/`setState`
-implementations temporarily append a null to a 512-byte buffer and use
-`strlen`, then restore the old boundary byte and inspect it as a delimiter;
-this conflates a chunk boundary with a real delimiter. `--short-read` on
-`terrarium_clap_state_check` and `terrarium_vst3_smoke` reproduce the failure;
-not silently waived or counted as passing. The pinned third-party framework
-needs an independent stream-parser correction before claiming universal state
-acceptance. No third-party code/ABI changed here.
+## Saved settings restored wrongly in Installer Preview 1: fixed
+
+A host may return saved state in pieces of any size. The CLAP `stateLoad` and
+VST3 `setState` of the pinned DPF (`b2db699b`) put a null after the bytes they
+got, measured the string, put the old byte back and then tested that byte,
+although it was never part of the read. A piece that ended inside a name or a
+number could be taken for a whole one. The host was told the load succeeded.
+
+- Preview 1's published Linux files: 557 of 721 restores wrong in CLAP and in
+  VST3, up to all eleven settings back at their defaults. One read of the whole
+  state was always right. The published Windows files and the plugins Preview
+  1's Mac installer builds fail the same check. LV2 is not affected; its host
+  stores the settings.
+- Saving was always right, so projects saved by Preview 1 open correctly now.
+  `tools/fixtures` holds states written by the published binaries. A project
+  that opened wrongly and was then saved again holds the wrong values.
+- CLAP also reported a state that was cut short as loaded. It is now refused.
+
+The fix is `plugin/patches/dpf-state-short-reads.patch`. CMake refuses to build
+the plugins without it. `tools/terrarium_state_roundtrip_check.cpp` restores
+four sets of settings in every possible piece size, compares the host's view
+and the engine's own, plays, and compares again. It runs in CTest and, in the
+Plugins workflow, on the installed files on Linux, Windows and macOS.
 
 Host state contains 11 non-trigger parameter settings, not a serialized
 live ecosystem, RNG state, or user-global patch (the latter is shared by

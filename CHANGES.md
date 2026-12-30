@@ -1,5 +1,19 @@
 # Terrarium changes
 
+## Unreleased — saved plugin settings come back right
+
+A DAW may read a saved project in pieces. Installer Preview 1's CLAP and VST3
+could then open with some or all settings wrong, on Linux, Windows and macOS.
+Every setting now returns whatever the DAW does, and projects saved by Preview
+1 open correctly. A project that is cut short is refused, not half opened.
+See [host state](docs/HOST_STATE_ACCEPTANCE.md).
+
+The Mac installer now waits for macOS to notice the Audio Unit before Apple's
+check; before, it stopped with "validation failed" after installing everything.
+The Linux downloads run on Ubuntu 22.04 and Debian 12 as well as newer systems.
+The app builds on macOS with Homebrew's SDL2. The package installers live in
+`packaging/`, and every push builds and tests them on all three systems.
+
 ## Unreleased — Pico pacing and frame-coherent render inputs
 
 Avoid unnecessary post-frame sleep and redundant per-cell reads of display,
