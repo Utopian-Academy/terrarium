@@ -749,7 +749,9 @@ inline const PixelviewSkyField& pixelviewSkyFieldAt(const World& w,
      F.heading==motion.heading && F.strength==motion.strength && F.distance==motion.cloudDistance)return F;
   F.t=animT; F.seed=w.worldSeed; F.world=&w; F.revision=motion.revision;
   F.heading=motion.heading; F.strength=motion.strength; F.distance=motion.cloudDistance;
-  float ca=motion.headingCos,sa=motion.headingSin;
+  // Fixed birth-time cloud axes: changing wind moves the noise phase only.
+  // No screen-space rotation or contraction as gusts change direction.
+  float ca=motion.cloudBasisCos,sa=motion.cloudBasisSin;
 
   // Evaluated on a HALF-RESOLUTION lattice and bilinearly expanded. The
   // smallest feature any deck carries is a couple of cells across, and a
@@ -764,17 +766,18 @@ inline const PixelviewSkyField& pixelviewSkyFieldAt(const World& w,
   for (int L = 0; L < 3; ++L) {
     const PixelviewSkyDeckCfg& D = decks[L];
     if (F.d[L].size() != (size_t)W * H) F.d[L].assign((size_t)W * H, 0.f);
-    float stretch = D.stretch*(1.f+0.45f*motion.strength);
-    // Integrate along the layer's noise coordinate. Never rotate or scale
-    // accumulated distance using today's heading: that teleports the deck.
-    double drift=motion.cloudDistance*D.speed/D.stretch;
+    const float stretch = D.stretch*(1.f+0.45f*motion.cloudBasisStrength);
+    // Translate both noise coordinates by their accumulated trajectory;
+    // layer orientation and shape are stable even as the wind pivots.
+    const double driftU=motion.cloudAlong*D.speed/stretch;
+    const double driftV=motion.cloudAcross*D.speed;
     uint32_t salt = w.worldSeed ^ (0x51000u + (uint32_t)L * 0x77u);
 
     for (int hy = 0; hy < HHn; ++hy) {
       for (int hx = 0; hx < HWn; ++hx) {
         float px2=float(hx*2)-.5f*W,py2=float(hy*2)-.5f*H;
-        double u=(px2*ca+py2*sa)/stretch+.5f*W/D.stretch-drift;
-        float v=-px2*sa+py2*ca+.5f*H;
+        double u=(px2*ca+py2*sa)/stretch+.5f*W/D.stretch-driftU;
+        double v=(-px2*sa+py2*ca+.5f*H)-driftV;
         tmp[(size_t)hy*HWn+hx]=pixelviewCloudF(u,v,D.scale,salt);
       }
     }
@@ -866,9 +869,6 @@ inline void pixelviewSkyCell(const World& w, int x, int y, double visualT,
   const PixelviewSkyDeckCfg* decks = pixelviewSkyDecks();
   const PixelviewSkyField& F = pixelviewSkyFieldAt(w, visualT);
 
-  // Shading and streaks share the continuous wind heading.
-  float ca=motion.headingCos,sa=motion.headingSin;
-
   // The sun's azimuth swings through the day, so the relief on the clouds
   // turns with it: side-lit at dawn and dusk, when a sky looks best.
   float sunA = 3.14159f * (0.25f + 0.5f * std::clamp(lv, 0.f, 1.f)) +
@@ -938,11 +938,11 @@ inline void pixelviewSkyCell(const World& w, int x, int y, double visualT,
   // clouds read as being pushed rather than as a texture that slides.
   {
     float rx=float(x)-.5f*W,ry=float(y)-.5f*H;
-    double pu=rx*ca+ry*sa+.5f*W-motion.streakDistance;
-    float pv=-rx*sa+ry*ca+.5f*H;
+    double pu=rx*motion.streakCos+ry*motion.streakSin+.5f*W-motion.streakDistance;
+    float pv=-rx*motion.streakSin+ry*motion.streakCos+.5f*H;
     float s = pixelviewValueNoiseF(pu / 9.0f, pv, 15.f, w.worldSeed ^ 0x71DDu);
     if (s > 0.80f) {
-      float k = (s - 0.80f) / 0.20f * 0.15f * (0.4f + 0.6f * lv);
+      float k = (s - 0.80f) / 0.20f * 0.15f * (0.4f + 0.6f * lv) * motion.streakFade;
       rr += (250.f - rr) * k;
       gg += (252.f - gg) * k;
       bb += (255.f - bb) * k;

@@ -134,6 +134,13 @@ if(BUILD_TESTING)
       COMMAND terrarium-pico-frame-inputs-${size})
   endforeach()
   add_test(NAME terrarium-visual-motion-check COMMAND terrarium-visual-motion-check)
+  foreach(size 140 200)
+    add_executable(terrarium-sky-drift-${size}
+      tools/terrarium_sky_drift_check.cpp src/terrarium_core.cpp)
+    target_compile_definitions(terrarium-sky-drift-${size} PRIVATE TERRA_W=${size} TERRA_H=${size})
+    target_include_directories(terrarium-sky-drift-${size} PRIVATE src)
+    add_test(NAME terrarium-sky-drift-${size} COMMAND terrarium-sky-drift-${size})
+  endforeach()
   # Fixed 200-cell shelf fixture: use identical size across contact/panel
   # build configurations so a rare crest transition cannot lose coverage.
   add_executable(terrarium-foam-continuity-check
