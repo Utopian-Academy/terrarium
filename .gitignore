@@ -8,3 +8,4 @@ Makefile
 plugin/dpf/
 build-136/
 build-head/
+!packaging/macos-plugins/Makefile
