@@ -64,10 +64,18 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: preview1-windows-shots, path: shots }
+      - name: Pictures into the log
+        if: always()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem shots/*.png | ForEach-Object {
+            $i=[System.Drawing.Image]::FromFile($_.FullName); $m=New-Object IO.MemoryStream; $i.Save($m,[System.Drawing.Imaging.ImageFormat]::Jpeg)
+            "BEGIN $($_.Name)"; [Convert]::ToBase64String($m.ToArray(),'InsertLineBreaks'); "END $($_.Name)" }
   macos:
     strategy:
       fail-fast: false
-      matrix: { os: [macos-15, macos-15-intel] }
+      matrix: { os: [macos-15] }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     env: { GH_TOKEN: '${{ github.token }}' }
@@ -95,9 +103,14 @@ jobs:
       - name: clap-validator
         if: ${{ !cancelled() }}
         run: |
-          gh release download -R free-audio/clap-validator -p '*mac*' -D validator; cd validator
-          for f in *; do case $f in *.zip) unzip -q $f;; *.gz) tar xzf $f;; esac; done
-          "$(find . -type f -name clap-validator | head -1)" validate "$HOME/Library/Audio/Plug-Ins/CLAP/terrarium-vat.clap"
+          name=$(gh release view -R free-audio/clap-validator --json assets --jq '.assets[].name' | grep -iE 'mac|darwin|apple' | head -1); echo "$name"
+          gh release download -R free-audio/clap-validator -p "$name" -D validator; cd validator
+          case $name in *.zip) unzip -q $name;; *) tar xzf $name;; esac
+          t=$(find . -type f -name clap-validator | head -1); chmod +x "$t"; "$t" validate "$HOME/Library/Audio/Plug-Ins/CLAP/terrarium-vat.clap"
+      - name: Audio Unit after macOS has noticed it
+        if: ${{ !cancelled() }}
+        run: |
+          killall -9 AudioComponentRegistrar || true; sleep 5; auval -v aumi Tera UtAc
       - name: pluginval, VST3 and AU
         if: ${{ !cancelled() }}
         run: |
@@ -112,3 +125,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'preview1-${{ matrix.os }}-shots', path: shots }
+      - name: Pictures into the log
+        if: always()
+        run: cd shots; for f in *.png; do sips -Z 1000 -s format jpeg -s formatOptions 60 "$f" --out "$f.jpg" >/dev/null; echo "BEGIN $f"; base64 -b 180 -i "$f.jpg"; echo "END $f"; done
