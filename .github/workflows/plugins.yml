@@ -44,7 +44,7 @@ jobs:
         if: matrix.id == 'windows'
         run: |
           gh release download release-2.32.4 -R libsdl-org/SDL -p 'SDL2-devel-*-VC.zip' -D "$RUNNER_TEMP"
-          unzip -q "$RUNNER_TEMP"/SDL2-devel-*-VC.zip -d "$RUNNER_TEMP"
+          7z x -y -bso0 -o"$RUNNER_TEMP" "$RUNNER_TEMP"/SDL2-devel-*-VC.zip
           echo "SDL2_DIR=$(cygpath -m "$RUNNER_TEMP"/SDL2-2.32.4/cmake)" >> "$GITHUB_ENV"
           cygpath -w "$RUNNER_TEMP"/SDL2-2.32.4/lib/x64 >> "$GITHUB_PATH"
       - name: Plugin framework with our fixes
@@ -73,16 +73,19 @@ jobs:
         run: |
           case ${{ matrix.id }} in linux) p='*linux*';; windows) p='*windows*';; macos) p='*mac*';; esac
           gh release download -R free-audio/clap-validator -p "$p" -D validator
-          cd validator && ls && for f in *; do case $f in *.zip) unzip -q "$f";; *.gz) tar xzf "$f";; esac; done
+          cd validator && ls && for f in *; do case $f in *.zip) if command -v unzip >/dev/null; then unzip -q "$f"; else 7z x -y -bso0 "$f"; fi;; *.gz) tar xzf "$f";; esac; done
           tool=$(find . -type f \( -name clap-validator -o -name clap-validator.exe \) | head -1)
           chmod +x "$tool"
           "$tool" --version
           "$tool" validate "$CLAP_PLUGIN"
       - name: pluginval, strictness 10
-        if: always()
+        if: ${{ !cancelled() && env.VST3_PLUGIN != '' }}
         run: |
           case ${{ matrix.id }} in linux) p=pluginval_Linux.zip;; windows) p=pluginval_Windows.zip;; macos) p=pluginval_macOS.zip;; esac
-          gh release download -R Tracktion/pluginval -p "$p" -D pluginval && cd pluginval && unzip -q "$p" && ls
+          gh release download -R Tracktion/pluginval -p "$p" -D pluginval
+          cd pluginval
+          if command -v unzip >/dev/null; then unzip -q "$p"; else 7z x -y -bso0 "$p"; fi
+          ls
           case ${{ matrix.id }} in
             linux) run=(xvfb-run -a ./pluginval);;
             windows) run=(./pluginval.exe);;
