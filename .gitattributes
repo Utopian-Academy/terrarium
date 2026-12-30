@@ -1,0 +1,5 @@
+# Byte-exact on every system: a patch or saved state must not gain CRLFs.
+*.patch -text
+*.state binary
+*.sh text eol=lf
+*.command text eol=lf
