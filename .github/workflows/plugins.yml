@@ -211,14 +211,14 @@ jobs:
           path: out
   studio:
     name: Studio page
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Audio libraries
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libpipewire-0.3-0 libjack-jackd2-0
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libpipewire-0.3-0t64 libjack-jackd2-0
       - name: Every instrument, kit, control, world and WAV export
         run: |
           cd studio/test
