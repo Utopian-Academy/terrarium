@@ -1,0 +1,114 @@
+# Runs the public Installer Preview 1 exactly as a person would, on real
+# Windows and macOS machines. Evidence only: never merge this branch.
+name: Preview 1 on real machines
+on:
+  push:
+    branches: ['claude/preview1-check']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env: { GH_TOKEN: '${{ github.token }}' }
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          tools/prepare_dpf.sh
+          base=https://raw.githubusercontent.com/Utopian-Academy/terrarium/aa84e24840dd38b42947a8377ddc74b2f7ac0830
+          mkdir p1 && cd p1
+          for f in Terrarium-Windows.zip Terrarium-Plugins-Windows.zip SHA256SUMS.txt; do curl -sSfLO $base/$f; done
+          grep Windows SHA256SUMS.txt | sha256sum -c -
+          7z x -y -bso0 -oapp Terrarium-Windows.zip; 7z x -y -bso0 -oplug Terrarium-Plugins-Windows.zip
+      - name: Install.cmd as shipped
+        shell: cmd
+        run: |
+          cd p1\plug
+          call Install.cmd < nul
+          dir "%LOCALAPPDATA%\Programs\Common\CLAP" "%LOCALAPPDATA%\Programs\Common\VST3" "%APPDATA%\LV2"
+      - name: Saved settings, CLAP
+        if: ${{ !cancelled() }}
+        run: |
+          g++ --version | head -1
+          g++ -std=c++17 -O2 -static -Iplugin/dpf/distrho/src tools/terrarium_state_roundtrip_check.cpp -o rt.exe
+          ./rt.exe clap "$(cygpath -w "$LOCALAPPDATA/Programs/Common/CLAP/terrarium-vat.clap")"
+      - name: Saved settings, VST3
+        if: ${{ !cancelled() }}
+        run: ./rt.exe vst3 "$(cygpath -w "$LOCALAPPDATA/Programs/Common/VST3/terrarium-vat.vst3/Contents/x86_64-win/terrarium-vat.vst3")"
+      - name: clap-validator
+        if: ${{ !cancelled() }}
+        run: |
+          gh release download -R free-audio/clap-validator -p '*windows*' -D validator; cd validator; for f in *.zip; do 7z x -y -bso0 $f; done
+          "$(find . -name clap-validator.exe | head -1)" validate ../p1/plug/terrarium-vat.clap
+      - name: pluginval
+        if: ${{ !cancelled() }}
+        run: |
+          gh release download -R Tracktion/pluginval -p pluginval_Windows.zip -D pv; cd pv; 7z x -y -bso0 *.zip
+          ./pluginval.exe --strictness-level 10 --validate-in-process --validate "$(cygpath -w "$PWD/../p1/plug/terrarium-vat.vst3")"
+      - name: Apps open and draw
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory shots | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          foreach ($a in @(@('Terrarium.exe','--windowed --biome tropical'),@('Terrarium-Pico.exe','--biome ocean --scale 3'))) {
+            $p = Start-Process -PassThru -WorkingDirectory p1/app/Windows "p1/app/Windows/$($a[0])" -ArgumentList $a[1]
+            Start-Sleep 8
+            $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height
+            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size)
+            $i.Save("$PWD/shots/win-$($a[0]).png")
+            if ($p.HasExited) { Write-Error "$($a[0]) stopped with $($p.ExitCode)" } else { "$($a[0]) running, title '$($p.MainWindowTitle)'"; Stop-Process $p }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: preview1-windows-shots, path: shots }
+  macos:
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-15, macos-15-intel] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          tools/prepare_dpf.sh
+          base=https://raw.githubusercontent.com/Utopian-Academy/terrarium/aa84e24840dd38b42947a8377ddc74b2f7ac0830
+          mkdir p1 shots && cd p1
+          for f in Terrarium-Mac.zip Terrarium-Plugins-Mac-AU.zip SHA256SUMS.txt; do curl -sSfLO $base/$f; done
+          grep Mac SHA256SUMS.txt | shasum -a 256 -c -
+          mkdir app plug; ditto -xk Terrarium-Mac.zip app; ditto -xk Terrarium-Plugins-Mac-AU.zip plug
+      - name: Install Plugins.command as shipped
+        run: "'p1/plug/Install Plugins.command'"
+      - name: Install Terrarium.command as shipped
+        if: ${{ !cancelled() }}
+        run: "'p1/app/Mac/Install Terrarium.command'"
+      - name: Saved settings
+        if: ${{ !cancelled() }}
+        run: |
+          clang++ -std=c++17 -O2 -Iplugin/dpf/distrho/src tools/terrarium_state_roundtrip_check.cpp -o rt
+          P="$HOME/Library/Audio/Plug-Ins"; find "$P" -maxdepth 5 | head -50
+          r=0; ./rt clap "$P/CLAP/terrarium-vat.clap/Contents/MacOS/terrarium-vat" || r=1
+          ./rt vst3 "$P/VST3/terrarium-vat.vst3/Contents/MacOS/terrarium-vat" || r=1; exit $r
+      - name: clap-validator
+        if: ${{ !cancelled() }}
+        run: |
+          gh release download -R free-audio/clap-validator -p '*mac*' -D validator; cd validator
+          for f in *; do case $f in *.zip) unzip -q $f;; *.gz) tar xzf $f;; esac; done
+          "$(find . -type f -name clap-validator | head -1)" validate "$HOME/Library/Audio/Plug-Ins/CLAP/terrarium-vat.clap"
+      - name: pluginval, VST3 and AU
+        if: ${{ !cancelled() }}
+        run: |
+          gh release download -R Tracktion/pluginval -p pluginval_macOS.zip -D pv; cd pv; unzip -q *.zip; r=0
+          for x in VST3/terrarium-vat.vst3 Components/terrarium-vat.component; do
+            ./pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process --validate "$HOME/Library/Audio/Plug-Ins/$x" || r=1; done; exit $r
+      - name: Apps open and draw
+        if: ${{ !cancelled() }}
+        run: |
+          open -n "$HOME/Applications/Terrarium.app" --args --windowed --biome tropical; sleep 10; pgrep -lf Terrarium; screencapture -x shots/mac-desktop.png || true; pkill -x Terrarium
+          open -n "$HOME/Applications/Terrarium-Pico.app" --args --biome ocean --scale 3; sleep 8; pgrep -lf Terrarium-Pico; screencapture -x shots/mac-pico.png || true; pkill -x Terrarium-Pico
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'preview1-${{ matrix.os }}-shots', path: shots }
