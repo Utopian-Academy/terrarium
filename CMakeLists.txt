@@ -212,6 +212,15 @@ endif()
 # patch file (~/.config/terrarium/patch.txt).
 if(TERRARIUM_BUILD_PLUGIN)
   if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/plugin/dpf/CMakeLists.txt)
+    # Never build a plugin that can restore a project's settings wrongly.
+    foreach(format CLAP VST3)
+      file(READ plugin/dpf/distrho/src/DistrhoPlugin${format}.cpp dpf_source)
+      string(FIND "${dpf_source}" "if (i == read)" dpf_fixed)
+      if(dpf_fixed EQUAL -1)
+        message(FATAL_ERROR "plugin/dpf lacks Terrarium's saved-settings fix. Run "
+          "tools/prepare_dpf.sh, or: git -C plugin/dpf apply ../patches/dpf-state-short-reads.patch")
+      endif()
+    endforeach()
     add_subdirectory(plugin/dpf)
     dpf_add_plugin(terrarium-vat
       TARGETS clap vst3 lv2
@@ -241,10 +250,21 @@ if(TERRARIUM_BUILD_PLUGIN)
       target_compile_definitions(terrarium-plugin-render-parity-check PRIVATE DISTRHO_PLUGIN_TARGET_STATIC)
       target_link_libraries(terrarium-plugin-render-parity-check PRIVATE terrarium-vat-dsp)
       add_test(NAME terrarium-plugin-render-parity-check COMMAND terrarium-plugin-render-parity-check)
+      # Save and restore the settings of the finished CLAP and VST3 modules,
+      # including a project saved by Installer Preview 1.
+      add_executable(terrarium-state-roundtrip-check tools/terrarium_state_roundtrip_check.cpp)
+      target_include_directories(terrarium-state-roundtrip-check PRIVATE plugin/dpf/distrho/src)
+      target_link_libraries(terrarium-state-roundtrip-check PRIVATE ${CMAKE_DL_LIBS})
+      foreach(format clap vst3)
+        add_test(NAME terrarium-${format}-state COMMAND terrarium-state-roundtrip-check
+          ${format} $<TARGET_FILE:terrarium-vat-${format}>)
+        add_test(NAME terrarium-${format}-state-preview1 COMMAND terrarium-state-roundtrip-check
+          ${format} $<TARGET_FILE:terrarium-vat-${format}>
+          --read-state ${CMAKE_CURRENT_SOURCE_DIR}/tools/fixtures/preview1-${format}.state)
+      endforeach()
     endif()
   else()
     message(WARNING "TERRARIUM_BUILD_PLUGIN is ON but plugin/dpf is missing; "
-                    "clone it with: git clone --depth 1 "
-                    "https://github.com/DISTRHO/DPF.git plugin/dpf")
+                    "fetch it with tools/prepare_dpf.sh")
   endif()
 endif()

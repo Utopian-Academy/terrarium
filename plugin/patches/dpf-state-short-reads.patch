@@ -1,0 +1,43 @@
+Restore plugin state correctly when the host returns it in pieces.
+
+CLAP and VST3 hosts may answer a state read with fewer bytes than were asked
+for. stateLoad()/setState() put a null after the bytes they received, measure
+the string with strlen(), then put the old byte back and test it. When a piece
+ended in the middle of a string that test looked at a byte that was never
+read, so half a value could be taken for a whole one, or a key and its value
+swapped. Settings were then lost or wrong while the host was told all was well.
+
+Applies to DISTRHO/DPF b2db699be0a10fb06690313ac5e097bfb4fe5d66 (ISC).
+
+diff --git a/distrho/src/DistrhoPluginCLAP.cpp b/distrho/src/DistrhoPluginCLAP.cpp
+index 61bbaa65..b0226693 100644
+--- a/distrho/src/DistrhoPluginCLAP.cpp
++++ b/distrho/src/DistrhoPluginCLAP.cpp
+@@ -1683,6 +1683,11 @@ public:
+                 // restore read character
+                 buffer[read] = orig;
+ 
++                // reached the end of this read without a null: the string continues in the next one.
++                // the host is allowed to give us the state in pieces of any size
++                if (i == read)
++                    break;
++
+                 // if buffer offset points to null, we found the end of a string, lets check
+                 if (buffer[i] == '\0')
+                 {
+diff --git a/distrho/src/DistrhoPluginVST3.cpp b/distrho/src/DistrhoPluginVST3.cpp
+index 17b81b8f..d4dd0f43 100644
+--- a/distrho/src/DistrhoPluginVST3.cpp
++++ b/distrho/src/DistrhoPluginVST3.cpp
+@@ -1001,6 +1001,11 @@ public:
+                 // restore read character
+                 buffer[read] = orig;
+ 
++                // reached the end of this read without a null: the string continues in the next one.
++                // the host is allowed to give us the state in pieces of any size
++                if (i == read)
++                    break;
++
+                 // if buffer offset points to null, we found the end of a string, lets check
+                 if (buffer[i] == '\0')
+                 {

@@ -19,6 +19,7 @@ for format in clap vst3 lv2; do
   "$work/$format" "$artifact" 2>&1 | tee "$work/$format.log"
   if grep -qiE 'assertion failure|FAIL ' "$work/$format.log"; then exit 1; fi
   if [[ "$format" == vst3 ]]; then
+    "$work/$format" "$artifact" --short-read
     "$work/$format" "$artifact" --suspended | tee "$work/vst3-suspended.log"
     cmp "$work/$format.log" "$work/vst3-suspended.log"
   fi
@@ -26,6 +27,7 @@ for format in clap vst3 lv2; do
     if [[ "$format" == clap ]]; then
       "${CXX:-g++}" -std=c++17 -O2 -I"$dpf/distrho/src" "$root/tools/terrarium_clap_state_check.cpp" -ldl -o "$work/clap-state"
       "$work/clap-state" "$artifact"
+      "$work/clap-state" "$artifact" --short-read
       "$work/$format" "$artifact" --burst 2>&1 | tee "$work/$format-burst.log"
       if grep -qiE 'assertion failure|FAIL ' "$work/$format-burst.log"; then exit 1; fi
       cmp "$work/$format.log" "$work/$format-burst.log"
