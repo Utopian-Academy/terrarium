@@ -55,7 +55,7 @@ TEXT
     find "$plugins/plugin/dpf" -name .git -prune -exec rm -rf {} +
     rm -rf "$plugins/plugin/dpf"/{examples,lac,tests}
     zip_folder "$plugins" "$out/Terrarium-Plugins-Mac-AU"
-    app="$work/Mac"
+    app="$work/mac-app/Mac"
     mkdir -p "$app/generated"
     cp "$root"/packaging/macos-app/* "$root/LICENSE" "$app/"
     chmod +x "$app"/*.command
@@ -75,9 +75,7 @@ configure_file("${ROOT}/src/terrarium_version.hpp.in" "${OUT}" @ONLY)
 CMAKE
     cmake -DROOT="$root" -DOUT="$app/generated/terrarium_version.hpp" -P "$work/version.cmake"
     cp "${SDL2_DMG:?set SDL2_DMG to SDL2-2.32.4.dmg}" "$app/SDL2.dmg"
-    mkdir "$work/mac"
-    mv "$app" "$work/mac/Mac"
-    zip_folder "$work/mac" "$out/Terrarium-Mac"
+    zip_folder "$work/mac-app" "$out/Terrarium-Mac"
     ;;
   *) echo "unknown system: $system" >&2; exit 2;;
 esac
