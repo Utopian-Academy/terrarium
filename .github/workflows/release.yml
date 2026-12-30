@@ -1,0 +1,21 @@
+# Publishes the files of one finished Plugins run on main. A person starts it
+# by hand, with the run's number and the tag; it never starts by itself.
+name: Publish a release
+on:
+  workflow_dispatch:
+    inputs:
+      run: { description: 'Number of the Plugins run on main', required: true }
+      tag: { description: 'For example v0.70.05-preview.2', required: true }
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/publish_release.sh "$RUN" "$TAG" --go
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+          TAG: ${{ inputs.tag }}

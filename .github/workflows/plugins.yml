@@ -10,6 +10,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: plugins-${{ github.ref }}
   cancel-in-progress: true
@@ -244,3 +245,10 @@ jobs:
           test "$(grep -c . SHA256SUMS.txt)" = 8
       - uses: actions/upload-artifact@v4
         with: { name: terrarium-release-copy, path: all }
+  rehearsal:
+    name: Release rehearsal, publishes nothing
+    needs: candidate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/publish_release.sh "${{ github.run_id }}" v0.70.05-preview.2

@@ -3,7 +3,9 @@
 `tools/make_packages.sh linux|windows|macos BUILD OUT` puts the downloads
 together from a finished build. The Plugins workflow runs it, installs the
 result with the same installer people use, and tests what was installed.
-Nothing is published from here: a person uploads the archives by hand.
+Nothing is published by a push. When a run on `main` has passed, a person
+starts the "Publish a release" workflow with that run's number and the tag. It
+publishes those exact files, with [the page](release-page.md) as its text.
 
 | Folder | Goes into |
 | --- | --- |
