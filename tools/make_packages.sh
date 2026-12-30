@@ -11,7 +11,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 python="$(command -v python3 || command -v python)"
 # Python's zip keeps the executable bits and exists on every build machine.
-zip_folder() { (cd "$1" && "$python" -c 'import shutil,sys; shutil.make_archive(sys.argv[1], "zip", ".")' "$(native "$2")"); }
+zip_folder() { chmod -R u=rwX,go=rX "$1"; (cd "$1" && "$python" -c 'import shutil,sys; shutil.make_archive(sys.argv[1], "zip", ".")' "$(native "$2")"); }
 native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
 
 plugins="$work/plugins"
@@ -60,7 +60,20 @@ TEXT
     cp "$root"/packaging/macos-app/* "$root/LICENSE" "$app/"
     chmod +x "$app"/*.command
     cp -R "$root/src" "$app/"
-    cp "$build/generated/terrarium_version.hpp" "$app/generated/"
+    # The header CMake writes for a normal build, without needing one.
+    cat > "$work/version.cmake" <<'CMAKE'
+file(READ "${ROOT}/CMakeLists.txt" text)
+if(NOT text MATCHES "project\\(Terrarium VERSION (([0-9]+)\\.([0-9]+)\\.([0-9]+))")
+  message(FATAL_ERROR "no version in CMakeLists.txt")
+endif()
+set(PROJECT_NAME Terrarium)
+set(PROJECT_VERSION ${CMAKE_MATCH_1})
+set(PROJECT_VERSION_MAJOR ${CMAKE_MATCH_2})
+set(PROJECT_VERSION_MINOR ${CMAKE_MATCH_3})
+set(PROJECT_VERSION_PATCH ${CMAKE_MATCH_4})
+configure_file("${ROOT}/src/terrarium_version.hpp.in" "${OUT}" @ONLY)
+CMAKE
+    cmake -DROOT="$root" -DOUT="$app/generated/terrarium_version.hpp" -P "$work/version.cmake"
     cp "${SDL2_DMG:?set SDL2_DMG to SDL2-2.32.4.dmg}" "$app/SDL2.dmg"
     mkdir "$work/mac"
     mv "$app" "$work/mac/Mac"

@@ -28,7 +28,7 @@ jobs:
           - { name: Linux x86-64, os: ubuntu-22.04, id: linux }
           - { name: Windows x64, os: windows-2022, id: windows }
           - { name: macOS Apple silicon, os: macos-15, id: macos }
-          - { name: macOS Intel, os: macos-15-intel, id: macos }
+          - { name: macOS Intel, os: macos-15-intel, id: macos, packages_only: true }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -43,7 +43,9 @@ jobs:
                 libxrandr-dev libxcursor-dev xvfb lilv-utils lv2-dev
               ;;
             macos)
-              brew install --quiet ninja sdl2 pkg-config
+              # Homebrew no longer ships ready-made SDL2 for Intel, so that Mac
+              # tests the download itself, which brings its own SDL2.
+              if [[ -z "${{ matrix.packages_only }}" ]]; then brew install --quiet ninja sdl2 pkg-config; fi
               gh release download "$SDL_TAG" -R libsdl-org/SDL -p 'SDL2-2.32.4.dmg' -D "$RUNNER_TEMP"
               echo "126d6f93a18e97b7b2714b8ab73fa455c12675e7874d72799cdce774686990e8  $RUNNER_TEMP/SDL2-2.32.4.dmg" | shasum -a 256 -c -
               echo "SDL2_DMG=$RUNNER_TEMP/SDL2-2.32.4.dmg" >> "$GITHUB_ENV"
@@ -58,6 +60,7 @@ jobs:
       - name: Plugin framework with our fixes
         run: tools/prepare_dpf.sh
       - name: Configure
+        if: ${{ !matrix.packages_only }}
         run: |
           args=(-S . -B build -DCMAKE_BUILD_TYPE=Release)
           case ${{ matrix.id }} in
@@ -68,14 +71,21 @@ jobs:
           esac
           cmake "${args[@]}"
       - name: Build
+        if: ${{ !matrix.packages_only }}
         run: cmake --build build --config Release --parallel 4
       - name: Tests, including saved settings
+        if: ${{ !matrix.packages_only }}
         run: ctest --test-dir build -C Release --output-on-failure --parallel 2
       - name: Linux host and app smokes
         if: matrix.id == 'linux'
         run: |
           tools/run_plugin_smokes.sh build
           tools/run_sdl_smokes.sh build
+      - name: Settings check for this Mac
+        if: matrix.packages_only
+        run: |
+          mkdir build
+          clang++ -std=c++17 -O2 -Iplugin/dpf/distrho/src tools/terrarium_state_roundtrip_check.cpp -o build/terrarium-state-roundtrip-check
       - name: Put the downloads together
         run: tools/make_packages.sh ${{ matrix.id }} build out
       - name: Install them the way people do
