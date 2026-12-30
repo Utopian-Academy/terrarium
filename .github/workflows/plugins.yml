@@ -169,13 +169,16 @@ jobs:
             "${run[@]}" --strictness-level 10 --validate-in-process --validate "$HOME/Library/Audio/Plug-Ins/Components/terrarium-vat.component"
           fi
       - uses: actions/upload-artifact@v4
-        if: matrix.os != 'macos-15-intel'
+        if: matrix.os != 'macos-15'
         with:
           name: packages-${{ matrix.id }}
           path: out
   candidate:
     name: Release copy with checksums
     needs: build
+    # Every archive must be there; the last step counts them. GitHub sometimes
+    # has no Apple silicon machine free, and that shows as its own failure.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/download-artifact@v4
